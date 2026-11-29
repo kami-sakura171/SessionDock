@@ -3,6 +3,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import {
   archive,
   archiveMany,
+  checkUpdate,
   exportMarkdown,
   exportMany,
   listSessions,
@@ -19,8 +20,9 @@ import {
   trashPurgeAll,
   trashRestore,
 } from "./api";
-import type { Message, PlatformInfo, Session, TrashItem } from "./api";
+import type { Message, PlatformInfo, Session, TrashItem, UpdateCheckResult } from "./api";
 import PathPickerModal from "./PathPickerModal";
+import UpdateModal from "./UpdateModal";
 
 const Markdown = lazy(() => import("./Markdown"));
 
@@ -98,6 +100,8 @@ export default function App() {
     defaultFileName?: string;
     onConfirm: (targetPath: string) => Promise<void>;
   } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [showUpdate, setShowUpdate] = useState(false);
 
   async function load(force = false) {
     setLoading(true);
@@ -127,7 +131,17 @@ export default function App() {
     const t = window.setTimeout(() => {
       import("./Markdown");
     }, 600);
-    return () => window.clearTimeout(t);
+    // 静默检查一次是否有新版本（仅在标题栏提示，不替用户做任何决定）
+    const u = window.setTimeout(() => {
+      const m = (localStorage.getItem("updateMirror") || "").trim();
+      checkUpdate(m || undefined)
+        .then((res) => setUpdateInfo(res))
+        .catch(() => {});
+    }, 1500);
+    return () => {
+      window.clearTimeout(t);
+      window.clearTimeout(u);
+    };
   }, []);
 
   // 后台扫描完成后主进程会推送最新结果，替换掉启动时用的快照
@@ -546,6 +560,13 @@ export default function App() {
           SessionDock <span>本机 AI 会话统一管理</span>
         </div>
         <div style={{ flex: 1, height: "100%" }} />
+        <button
+          className={`winbtn update-btn ${updateInfo?.hasUpdate ? "has-new" : ""}`}
+          onClick={() => setShowUpdate(true)}
+          title="查看版本更新与更新内容"
+        >
+          {updateInfo?.hasUpdate ? `新版本 v${updateInfo.latestVersion}` : "检查更新"}
+        </button>
         <button className="winbtn" onClick={() => win.minimize()} title="最小化">—</button>
         <button className="winbtn" onClick={() => win.toggleMaximize()} title="最大化">□</button>
         <button className="winbtn close" onClick={() => win.close()} title="关闭">✕</button>
@@ -1017,6 +1038,14 @@ export default function App() {
           defaultFileName={pathPicker.defaultFileName}
           onCancel={() => setPathPicker(null)}
           onConfirm={pathPicker.onConfirm}
+        />
+      )}
+
+      {showUpdate && (
+        <UpdateModal
+          initialInfo={updateInfo}
+          onChecked={setUpdateInfo}
+          onClose={() => setShowUpdate(false)}
         />
       )}
 

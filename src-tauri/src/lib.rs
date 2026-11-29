@@ -1,10 +1,13 @@
 pub mod commands;
+pub mod updater;
 
 // 核心逻辑在独立的 session-dock-core crate（无 GUI 依赖），这里再导出保持原有路径
 pub use session_dock_core::{delete, sessions, store};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::cleanup_old_files();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(commands::ScanManager::new())
@@ -25,6 +28,8 @@ pub fn run() {
             commands::file_reveal,
             commands::fs_list_dir,
             commands::fs_mkdir,
+            updater::update_check,
+            updater::update_download_and_apply,
         ])
         // 自绘标题栏窗口先隐藏，页面加载完成再显示，避免白屏闪烁
         .on_page_load(|window, _payload| {

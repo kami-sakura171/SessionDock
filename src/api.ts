@@ -58,6 +58,27 @@ export type DirListing = {
 
 export type SessionsPayload = { sessions: Session[]; platforms: PlatformInfo[] };
 
+export type UpdateCheckResult = {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  notes: string;
+  publishedAt: string | null;
+  htmlUrl: string;
+  mode: "portable" | "nsis";
+  assetName: string | null;
+  assetSize: number | null;
+  downloadUrl: string | null;
+  sha256: string | null;
+};
+
+export type UpdateProgress = {
+  stage: "downloading" | "verifying" | "applying";
+  downloaded: number;
+  total: number | null;
+};
+
 export const listSessions = (force = false) => invoke<SessionsPayload>("sessions_list", { force });
 
 /**
@@ -118,6 +139,33 @@ export const trashList = () => invoke<TrashItem[]>("trash_list");
 export const trashRestore = (trashId: string) => invoke<boolean>("trash_restore", { trashId });
 export const trashPurge = (trashId: string) => invoke<boolean>("trash_purge", { trashId });
 export const trashPurgeAll = () => invoke<{ count: number; bytes: number }>("trash_purge_all");
+
+export const checkUpdate = (mirror?: string) =>
+  invoke<UpdateCheckResult>("update_check", { mirror });
+
+export const downloadAndApplyUpdate = (params: {
+  downloadUrl: string;
+  assetName: string;
+  expectedSha256?: string | null;
+  mirror?: string;
+}) => invoke<void>("update_download_and_apply", params);
+
+export const onUpdateProgress = (cb: (p: UpdateProgress) => void) => {
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+  listen<UpdateProgress>("update:progress", (e) => cb(e.payload))
+    .then((off) => {
+      if (disposed) off();
+      else unlisten = off;
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+};
+
+export const openExternalUrl = (url: string) => openUrl(url);
 
 /** 自绘标题栏按钮：直接操作当前窗口 */
 export const win = {
