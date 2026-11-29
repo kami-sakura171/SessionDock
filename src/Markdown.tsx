@@ -4,6 +4,7 @@ import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { openExternalUrl } from "./api";
 
 /**
  * 单条消息的最大渲染长度。Codex 里存在单条 939KB 的命令输出，
@@ -121,12 +122,21 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
     return { html: raw, truncated: text.length > MAX_RENDER };
   }, [text]);
 
-  // 代码块复制按钮：事件委托，避免给每个块单独挂 handler
+  // 代码块复制按钮 & 外部链接：事件委托，避免给每个块单独挂 handler
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const onClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
+      const link = target.closest("a[href]") as HTMLAnchorElement | null;
+      if (link) {
+        const href = link.getAttribute("href") || "";
+        if (/^(https?:|mailto:)/i.test(href)) {
+          e.preventDefault();
+          void openExternalUrl(href).catch(() => {});
+          return;
+        }
+      }
       if (!target?.classList?.contains("copy")) return;
       const code = target.closest(".codeblock")?.querySelector("code")?.textContent ?? "";
       navigator.clipboard.writeText(code);

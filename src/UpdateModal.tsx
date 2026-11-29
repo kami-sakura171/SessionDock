@@ -174,7 +174,14 @@ export default function UpdateModal({ initialInfo, onChecked, onClose }: Props) 
 
         <div className="modal-actions">
           {info?.htmlUrl && (
-            <button type="button" onClick={() => void openExternalUrl(info.htmlUrl)}>
+            <button
+              type="button"
+              onClick={() => {
+                void openExternalUrl(info.htmlUrl).catch((e) =>
+                  setErr(`无法打开浏览器：${String((e as Error)?.message ?? e)}`)
+                );
+              }}
+            >
               在浏览器中查看
             </button>
           )}
