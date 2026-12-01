@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
@@ -6,8 +6,8 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { openExternalUrl } from "./api";
 
-/** 超过该长度的文本启用可展开滚动窗口，默认展示部分内容，但全文完整渲染不截断 */
-const FOLD_THRESHOLD = 6000;
+/** 折叠高度阈值（约 10 行文本），超出后默认仅展示前 10 行，点击展开为滚动窗口查看全文 */
+const FOLD_HEIGHT_PX = 230;
 /** 超长代码块跳过 highlight.js 分词，避免数十万字符语法高亮阻塞渲染 */
 const HLJS_MAX = 30000;
 
@@ -104,13 +104,15 @@ const restoreMath = (html: string, store: string[]) =>
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const isLong = text.length > FOLD_THRESHOLD;
+  const lineCount = useMemo(() => (text ? text.split(/\r?\n/).length : 0), [text]);
+  const [needsFold, setNeedsFold] = useState(() => lineCount > 10);
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     setExpanded(false);
+    setNeedsFold(lineCount > 10);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [text]);
+  }, [text, lineCount]);
 
   const html = useMemo(() => {
     if (!text) return "";
@@ -127,6 +129,19 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
     }
     return raw;
   }, [text]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => {
+      setNeedsFold(el.scrollHeight > FOLD_HEIGHT_PX);
+    };
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [html]);
 
   // 代码块复制按钮 & 外部链接：事件委托，避免给每个块单独挂 handler
   useEffect(() => {
@@ -155,51 +170,55 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
     return () => el.removeEventListener("click", onClick);
   }, [html]);
 
-  if (!isLong) {
-    return <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
-  }
-
   return (
     <div
-      className={`md-fold ${expanded ? "expanded" : ""}`}
-      onMouseLeave={() => {
-        if (expanded) {
-          setExpanded(false);
-          if (scrollRef.current) scrollRef.current.scrollTop = 0;
-        }
-      }}
+      className={needsFold ? `md-fold ${expanded ? "expanded" : ""}` : undefined}
+      onMouseLeave={
+        needsFold
+          ? () => {
+              if (expanded) {
+                setExpanded(false);
+                if (scrollRef.current) scrollRef.current.scrollTop = 0;
+              }
+            }
+          : undefined
+      }
     >
-      <div className="md-fold-scroll" ref={scrollRef}>
+      <div className={needsFold ? "md-fold-scroll" : undefined} ref={scrollRef}>
         <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />
       </div>
-      <div className="md-fold-bar">
-        <button
-          type="button"
-          className="md-fold-toggle"
-          onClick={() => {
-            setExpanded((v) => {
-              if (v && scrollRef.current) scrollRef.current.scrollTop = 0;
-              return !v;
-            });
-          }}
-          title={expanded ? "收起为默认预览" : `展开并滚动查看全部（共 ${text.length.toLocaleString()} 字符）`}
-          aria-label={expanded ? "收起" : "展开查看全部"}
-        >
-          <span className="md-fold-meta">共 {text.length.toLocaleString()} 字符</span>
-          <svg
-            viewBox="0 0 16 16"
-            width="14"
-            height="14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+      {needsFold && (
+        <div className="md-fold-bar">
+          <button
+            type="button"
+            className="md-fold-toggle"
+            onClick={() => {
+              setExpanded((v) => {
+                if (v && scrollRef.current) scrollRef.current.scrollTop = 0;
+                return !v;
+              });
+            }}
+            title={expanded ? "收起为前 10 行预览" : `展开并滚动查看全部（共 ${lineCount.toLocaleString()} 行 / ${text.length.toLocaleString()} 字符）`}
+            aria-label={expanded ? "收起" : "展开查看全部"}
           >
-            {expanded ? <path d="M4 10l4-4 4 4" /> : <path d="M4 6l4 4 4-4" />}
-          </svg>
-        </button>
-      </div>
+            <span className="md-fold-meta">
+              {lineCount > 10 ? `共 ${lineCount.toLocaleString()} 行` : `共 ${text.length.toLocaleString()} 字符`}
+            </span>
+            <svg
+              viewBox="0 0 16 16"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              {expanded ? <path d="M4 10l4-4 4 4" /> : <path d="M4 6l4 4 4-4" />}
+            </svg>
+          </button>
+        </div>
+      )}
     </div>
   );
 });
