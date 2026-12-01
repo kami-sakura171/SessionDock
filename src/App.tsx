@@ -682,15 +682,20 @@ export default function App() {
                       danger: true,
                       exportOption: true,
                       run: async () => {
-                        const res = await removeMany(items, { exportFirst });
-                        const gone = new Set(
-                          items.filter((x) => x.archived).map((x) => `${x.platform}:${x.id}`)
-                        );
-                        setSessions((prev) => prev.filter((x) => !gone.has(`${x.platform}:${x.id}`)));
-                        await refreshTrash();
-                        const extra = res.errors.length ? `\n失败 ${res.errors.length} 个：${res.errors[0]}` : "";
-                        flash(`已删除 ${res.deleted} 个，跳过 ${res.skipped} 个${res.exported ? `，导出 ${res.exported} 个` : ""}${extra}`);
-                        exitBatch();
+                        try {
+                          const res = await removeMany(items, { exportFirst });
+                          const gone = new Set(res.deletedKeys);
+                          if (gone.size > 0) {
+                            setSessions((prev) => prev.filter((x) => !gone.has(`${x.platform}:${x.id}`)));
+                            setSelected((prev) => (prev && gone.has(`${prev.platform}:${prev.id}`) ? null : prev));
+                          }
+                          await refreshTrash();
+                          const extra = res.errors.length ? `\n失败 ${res.errors.length} 个：${res.errors[0]}` : "";
+                          flash(`已删除 ${res.deleted} 个，跳过 ${res.skipped} 个${res.exported ? `，导出 ${res.exported} 个` : ""}${extra}`);
+                          exitBatch();
+                        } catch (e) {
+                          flash(`批量删除失败：${friendly(e)}`);
+                        }
                       },
                     });
                   }}

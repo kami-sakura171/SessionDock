@@ -119,7 +119,7 @@ export const archiveMany = (items: { platform: string; id: string }[], value: bo
 export const exportMany = (items: Session[], targetDir?: string) =>
   invoke<{ ok: number; fail: number; dir: string }>("sessions_export_many", { items, targetDir });
 export const removeMany = (items: Session[], options?: { exportFirst?: boolean }) =>
-  invoke<{ deleted: number; skipped: number; exported: number; errors: string[] }>(
+  invoke<{ deleted: number; skipped: number; exported: number; errors: string[]; deletedKeys: string[] }>(
     "sessions_delete_many",
     { items, options },
   );

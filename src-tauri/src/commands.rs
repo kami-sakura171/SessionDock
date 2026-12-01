@@ -49,6 +49,44 @@ impl ScanManager {
         }
     }
 
+    /// 立即从内存快照与磁盘缓存中移除已删除的会话，避免重启或快照返回已删除条目
+    pub fn remove_sessions(&self, removed: &[(String, String)]) {
+        if removed.is_empty() {
+            return;
+        }
+        let gone: HashSet<(&str, &str)> = removed.iter().map(|(p, id)| (p.as_str(), id.as_str())).collect();
+        if let Ok(mut g) = self.mu.lock() {
+            g.data_gen += 1;
+            if let Some(latest) = &mut g.latest {
+                latest.sessions.retain(|s| !gone.contains(&(s.platform.as_str(), s.id.as_str())));
+                if let Ok(v) = serde_json::to_value(&*latest) {
+                    store::write_snapshot_json(&v);
+                }
+            }
+        }
+    }
+
+    /// 同步更新内存快照与磁盘缓存中的归档状态
+    pub fn set_archived(&self, items: &[(String, String)], value: bool) {
+        if items.is_empty() {
+            return;
+        }
+        let targets: HashSet<(&str, &str)> = items.iter().map(|(p, id)| (p.as_str(), id.as_str())).collect();
+        if let Ok(mut g) = self.mu.lock() {
+            g.data_gen += 1;
+            if let Some(latest) = &mut g.latest {
+                for s in &mut latest.sessions {
+                    if targets.contains(&(s.platform.as_str(), s.id.as_str())) {
+                        s.archived = value;
+                    }
+                }
+                if let Ok(v) = serde_json::to_value(&*latest) {
+                    store::write_snapshot_json(&v);
+                }
+            }
+        }
+    }
+
     fn snapshot(&self) -> Option<SessionsPayload> {
         self.mu.lock().ok()?.latest.clone()
     }
@@ -146,7 +184,7 @@ pub fn sessions_export(platform: String, id: String, title: String) -> Result<St
 #[tauri::command(async)]
 pub fn sessions_archive(app: AppHandle, platform: String, id: String, value: bool) -> Result<bool, String> {
     let r = store::set_archived(&platform, &id, value)?;
-    app.state::<ScanManager>().invalidate();
+    app.state::<ScanManager>().set_archived(&[(platform, id)], value);
     Ok(r)
 }
 
@@ -161,7 +199,7 @@ pub struct ItemRef {
 pub fn sessions_archive_many(app: AppHandle, items: Vec<ItemRef>, value: bool) -> Result<usize, String> {
     let pairs: Vec<(String, String)> = items.into_iter().map(|i| (i.platform, i.id)).collect();
     let n = store::set_archived_many(&pairs, value)?;
-    app.state::<ScanManager>().invalidate();
+    app.state::<ScanManager>().set_archived(&pairs, value);
     Ok(n)
 }
 
@@ -299,6 +337,7 @@ pub struct DeleteManyResult {
     pub skipped: usize,
     pub exported: usize,
     pub errors: Vec<String>,
+    pub deleted_keys: Vec<String>,
 }
 
 #[tauri::command(async)]
@@ -323,7 +362,7 @@ pub fn sessions_delete(
 
     let record = delete::remove(&platform, &id, &session)?;
     store::set_archived(&platform, &id, false)?;
-    app.state::<ScanManager>().invalidate();
+    app.state::<ScanManager>().remove_sessions(&[(platform, id)]);
     Ok(DeleteResult { record, exported })
 }
 
@@ -338,6 +377,8 @@ pub fn sessions_delete_many(
     let mut skipped = 0;
     let mut exported = 0;
     let mut errors = Vec::new();
+    let mut deleted_pairs: Vec<(String, String)> = Vec::new();
+    let mut deleted_keys: Vec<String> = Vec::new();
 
     for it in &items {
         let archived = store::is_archived(&it.platform, &it.id) || it.archived;
@@ -360,13 +401,15 @@ pub fn sessions_delete_many(
                     exported += 1;
                 }
                 deleted += 1;
+                deleted_keys.push(format!("{}:{}", it.platform, it.id));
+                deleted_pairs.push((it.platform.clone(), it.id.clone()));
             }
             Err(e) => errors.push(format!("{}: {e}", it.title)),
         }
     }
 
-    app.state::<ScanManager>().invalidate();
-    Ok(DeleteManyResult { deleted, skipped, exported, errors })
+    app.state::<ScanManager>().remove_sessions(&deleted_pairs);
+    Ok(DeleteManyResult { deleted, skipped, exported, errors, deleted_keys })
 }
 
 /* ---------- 隔离区 ---------- */

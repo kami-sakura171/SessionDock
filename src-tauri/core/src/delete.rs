@@ -252,10 +252,17 @@ fn cursor_remove(id: &str, session: &Session, dir: &Path) -> Result<Value, Strin
     let db = open_rw(&file)?;
     let like1 = format!("bubbleId:{id}:%");
     let like2 = format!("composerData:{id}");
+    let kv = dump_table(&db, "cursorDiskKV", "key like ? or key like ?", &[Value::String(like1.clone()), Value::String(like2.clone())])?;
+    let headers = dump_table(&db, "composerHeaders", "composerId = ?", &[Value::String(id.to_string())])?;
+    let kv_empty = kv.get("rows").and_then(Value::as_array).map(|r| r.is_empty()).unwrap_or(true);
+    let headers_empty = headers.get("rows").and_then(Value::as_array).map(|r| r.is_empty()).unwrap_or(true);
+    if kv_empty && headers_empty {
+        return Err("会话在 Cursor 数据库中已不存在，可能已被删除".to_string());
+    }
     let dump = serde_json::json!({
         "platform": "cursor",
-        "kv": dump_table(&db, "cursorDiskKV", "key like ? or key like ?", &[Value::String(like1.clone()), Value::String(like2.clone())])?,
-        "headers": dump_table(&db, "composerHeaders", "composerId = ?", &[Value::String(id.to_string())])?,
+        "kv": kv,
+        "headers": headers,
     });
     fs::write(dir.join("rows.json"), serde_json::to_string(&dump).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -352,16 +359,20 @@ fn is_file_platform(platform: &str) -> bool {
 pub fn remove(platform: &str, id: &str, session: &Session) -> Result<TrashItem, String> {
     let dir = store::new_trash_dir(platform, id)?;
 
-    if platform == "codex" {
-        codex_remove(id, &dir)?;
+    let res = if platform == "codex" {
+        codex_remove(id, &dir).map(|_| ())
     } else if platform == "cursor" {
-        cursor_remove(id, session, &dir)?;
+        cursor_remove(id, session, &dir).map(|_| ())
     } else if platform == "hermes" {
-        hermes_remove(id, &dir)?;
+        hermes_remove(id, &dir)
     } else if is_file_platform(platform) {
-        file_remove(session, &dir)?;
+        file_remove(session, &dir)
     } else {
-        return Err(format!("平台 {platform} 暂不支持删除"));
+        Err(format!("平台 {platform} 暂不支持删除"))
+    };
+    if let Err(e) = res {
+        store::remove_trash_dir(&dir.to_string_lossy());
+        return Err(e);
     }
 
     let original_path = if session.path.is_empty() { None } else { Some(session.path.clone()) };
