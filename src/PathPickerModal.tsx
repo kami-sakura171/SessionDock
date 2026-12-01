@@ -43,7 +43,21 @@ export default function PathPickerModal({ mode, defaultFileName = "session.md", 
       setSelectedPath(null);
       localStorage.setItem("lastExportDir", data.current);
     } catch (e) {
-      setErr(String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+':\s*/, ""));
+      const msg = String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+':\s*/, "");
+      if (!listing && dir) {
+        try {
+          const fallback = await listDir(undefined);
+          setListing(fallback);
+          setPathInput(fallback.current);
+          setSelectedPath(null);
+          localStorage.setItem("lastExportDir", fallback.current);
+          setErr(`${msg}，已回退到默认导出目录`);
+          return;
+        } catch {
+          // ignore secondary error
+        }
+      }
+      setErr(msg);
     } finally {
       setLoading(false);
     }
