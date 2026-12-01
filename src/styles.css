@@ -196,14 +196,49 @@ tbody tr.sel td { background: #f2e7d7; }
 }
 .who-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 .who-time { font-size: 10.5px; color: #a1998c; font-variant-numeric: tabular-nums; }
-.msg-body { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.msg-body { position: relative; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.msg-copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, .86);
+  color: var(--muted);
+  opacity: .68;
+  cursor: pointer;
+  transition: opacity .15s ease, color .15s ease, border-color .15s ease, background .15s ease;
+}
+.msg:hover .msg-copy-btn,
+.msg-copy-btn:hover,
+.msg-copy-btn:focus-visible,
+.msg-copy-btn.copied {
+  opacity: 1;
+}
+.msg-copy-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: #fff;
+}
+.msg-copy-btn.copied {
+  color: #4b7a3d;
+  border-color: #bfd6b6;
+  background: #eef6ea;
+}
 
 /* 助手回复：左侧全宽阅读布局 */
 .msg.assistant .who-label::before {
   content: ""; width: 6px; height: 6px; border-radius: 50%;
   background: var(--accent); opacity: .75;
 }
-.msg.assistant .msg-body { width: 100%; max-width: min(100%, 860px); }
+.msg.assistant .msg-body { width: 100%; max-width: min(100%, 860px); padding-right: 38px; }
 
 /* 用户消息：右侧气泡布局 */
 .msg.user { align-items: flex-end; }
@@ -213,7 +248,7 @@ tbody tr.sel td { background: #f2e7d7; }
   background: #f4ede2;
   border: 1px solid #e6dccb;
   border-radius: 14px 14px 4px 14px;
-  padding: 10px 14px;
+  padding: 10px 40px 10px 14px;
   box-shadow: 0 1px 2px rgba(42, 39, 36, .04);
 }
 .msg.user .md > :last-child { margin-bottom: 0; }
@@ -227,7 +262,7 @@ tbody tr.sel td { background: #f2e7d7; }
   background: var(--panel-2);
   border: 1px dashed var(--border-strong);
   border-radius: 8px;
-  padding: 8px 12px;
+  padding: 8px 40px 8px 12px;
   color: var(--muted);
 }
 
