@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
@@ -6,11 +6,10 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { openExternalUrl } from "./api";
 
-/**
- * 单条消息的最大渲染长度。Codex 里存在单条 939KB 的命令输出，
- * 直接丢给 markdown 解析器会把界面卡住，超出部分截断提示。
- */
-const MAX_RENDER = 20000;
+/** 超过该长度的文本启用可展开滚动窗口，默认展示部分内容，但全文完整渲染不截断 */
+const FOLD_THRESHOLD = 6000;
+/** 超长代码块跳过 highlight.js 分词，避免数十万字符语法高亮阻塞渲染 */
+const HLJS_MAX = 30000;
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
@@ -24,7 +23,7 @@ const renderer = {
   code({ text, lang }: { text: string; lang?: string }) {
     const language = (lang || "").split(/\s+/)[0].toLowerCase();
     const clean = text.replace(/^\n+/, "").replace(/\s+$/, "");
-    const known = language && hljs.getLanguage(language);
+    const known = language && clean.length <= HLJS_MAX && hljs.getLanguage(language);
     const body = known
       ? hljs.highlight(clean, { language, ignoreIllegals: true }).value
       : escapeHtml(clean);
@@ -104,22 +103,29 @@ const restoreMath = (html: string, store: string[]) =>
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const isLong = text.length > FOLD_THRESHOLD;
+  const [expanded, setExpanded] = useState(false);
 
-  const { html, truncated } = useMemo(() => {
-    if (!text) return { html: "", truncated: false };
-    const src = text.length > MAX_RENDER ? text.slice(0, MAX_RENDER) : text;
+  useEffect(() => {
+    setExpanded(false);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [text]);
+
+  const html = useMemo(() => {
+    if (!text) return "";
     let raw = "";
     try {
-      const { text: protectedText, store } = extractMath(src);
+      const { text: protectedText, store } = extractMath(text);
       const parsed = wrapTables(marked.parse(protectedText, { async: false }) as string);
       // 先净化 Markdown（占位符是纯字母数字，不会被破坏），再回填 KaTeX 生成的 HTML，
       // 避免 DOMPurify 把 MathML 节点洗掉
       const clean = DOMPurify.sanitize(parsed, { FORBID_TAGS: ["style", "iframe", "form", "script"] });
       raw = restoreMath(clean, store);
     } catch {
-      raw = escapeHtml(src);
+      raw = escapeHtml(text);
     }
-    return { html: raw, truncated: text.length > MAX_RENDER };
+    return raw;
   }, [text]);
 
   // 代码块复制按钮 & 外部链接：事件委托，避免给每个块单独挂 handler
@@ -149,16 +155,52 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
     return () => el.removeEventListener("click", onClick);
   }, [html]);
 
+  if (!isLong) {
+    return <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />;
+  }
 
   return (
-    <>
-      <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />
-      {truncated && (
-        <div className="hint" style={{ marginTop: 4 }}>
-          仅渲染前 {MAX_RENDER.toLocaleString()} 字符（原文共 {text.length.toLocaleString()}）
-        </div>
-      )}
-    </>
+    <div
+      className={`md-fold ${expanded ? "expanded" : ""}`}
+      onMouseLeave={() => {
+        if (expanded) {
+          setExpanded(false);
+          if (scrollRef.current) scrollRef.current.scrollTop = 0;
+        }
+      }}
+    >
+      <div className="md-fold-scroll" ref={scrollRef}>
+        <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />
+      </div>
+      <div className="md-fold-bar">
+        <button
+          type="button"
+          className="md-fold-toggle"
+          onClick={() => {
+            setExpanded((v) => {
+              if (v && scrollRef.current) scrollRef.current.scrollTop = 0;
+              return !v;
+            });
+          }}
+          title={expanded ? "收起为默认预览" : `展开并滚动查看全部（共 ${text.length.toLocaleString()} 字符）`}
+          aria-label={expanded ? "收起" : "展开查看全部"}
+        >
+          <span className="md-fold-meta">共 {text.length.toLocaleString()} 字符</span>
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            {expanded ? <path d="M4 10l4-4 4 4" /> : <path d="M4 6l4 4 4-4" />}
+          </svg>
+        </button>
+      </div>
+    </div>
   );
 });
 

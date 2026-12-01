@@ -1,6 +1,6 @@
 {
   "name": "session-dock",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "description": "SessionDock — Unified local session manager for AI coding agents (Tauri 2 + Rust)",
   "type": "module",
