@@ -151,10 +151,9 @@ fn codex_remove(id: &str, dir: &Path) -> Result<Value, String> {
     dump.insert("platform".to_string(), Value::String("codex".to_string()));
 
     let state = open_rw(&state_file)?;
-    dump.insert(
-        "threads".to_string(),
-        dump_table(&state, "threads", "id = ?", &[Value::String(id.to_string())])?,
-    );
+    let threads = dump_table(&state, "threads", "id = ?", &[Value::String(id.to_string())])?;
+    let threads_empty = threads.get("rows").and_then(Value::as_array).map(|r| r.is_empty()).unwrap_or(true);
+    dump.insert("threads".to_string(), threads);
     for t in ["thread_dynamic_tools", "thread_read_receipts", "thread_attachments"] {
         if let Ok(d) = dump_table(&state, t, "thread_id = ?", &[Value::String(id.to_string())]) {
             dump.insert(t.to_string(), d);
@@ -169,11 +168,16 @@ fn codex_remove(id: &str, dir: &Path) -> Result<Value, String> {
         dump.insert("edges".to_string(), d);
     }
 
+    let mut items_empty = true;
     if let Some(hf) = &hist_file {
         let hist = open_rw(hf)?;
         if let Ok(d) = dump_table(&hist, "thread_items", "thread_id = ?", &[Value::String(id.to_string())]) {
+            items_empty = d.get("rows").and_then(Value::as_array).map(|r| r.is_empty()).unwrap_or(true);
             dump.insert("items".to_string(), d);
         }
+    }
+    if threads_empty && items_empty {
+        return Err("会话在数据库中已不存在，可能已被删除".to_string());
     }
 
     let dump_value = Value::Object(dump);
@@ -257,7 +261,7 @@ fn cursor_remove(id: &str, session: &Session, dir: &Path) -> Result<Value, Strin
     let kv_empty = kv.get("rows").and_then(Value::as_array).map(|r| r.is_empty()).unwrap_or(true);
     let headers_empty = headers.get("rows").and_then(Value::as_array).map(|r| r.is_empty()).unwrap_or(true);
     if kv_empty && headers_empty {
-        return Err("会话在 Cursor 数据库中已不存在，可能已被删除".to_string());
+        return Err("会话在数据库中已不存在，可能已被删除".to_string());
     }
     let dump = serde_json::json!({
         "platform": "cursor",
