@@ -54,11 +54,16 @@ impl ScanManager {
         if removed.is_empty() {
             return;
         }
-        let gone: HashSet<(&str, &str)> = removed.iter().map(|(p, id)| (p.as_str(), id.as_str())).collect();
+        let gone: HashSet<(&str, &str)> = removed
+            .iter()
+            .map(|(p, id)| (p.as_str(), id.as_str()))
+            .collect();
         if let Ok(mut g) = self.mu.lock() {
             g.data_gen += 1;
             if let Some(latest) = &mut g.latest {
-                latest.sessions.retain(|s| !gone.contains(&(s.platform.as_str(), s.id.as_str())));
+                latest
+                    .sessions
+                    .retain(|s| !gone.contains(&(s.platform.as_str(), s.id.as_str())));
                 if let Ok(v) = serde_json::to_value(&*latest) {
                     store::write_snapshot_json(&v);
                 }
@@ -71,7 +76,10 @@ impl ScanManager {
         if items.is_empty() {
             return;
         }
-        let targets: HashSet<(&str, &str)> = items.iter().map(|(p, id)| (p.as_str(), id.as_str())).collect();
+        let targets: HashSet<(&str, &str)> = items
+            .iter()
+            .map(|(p, id)| (p.as_str(), id.as_str()))
+            .collect();
         if let Ok(mut g) = self.mu.lock() {
             g.data_gen += 1;
             if let Some(latest) = &mut g.latest {
@@ -100,18 +108,12 @@ pub fn run_scan(app: &AppHandle) -> SessionsPayload {
                 Ok(g) => g,
                 Err(_) => return SessionsPayload::default(),
             };
-            if g.scanning {
+            while g.scanning {
                 // 已有扫描在跑，等它的结果，避免重复扫两遍
-                let mut g = match mgr.cv.wait(g) {
-                    Ok(g) => g,
+                g = match mgr.cv.wait(g) {
+                    Ok(guard) => guard,
                     Err(_) => return SessionsPayload::default(),
                 };
-                if let Some(d) = &g.latest {
-                    return d.clone();
-                }
-                g.scanning = false;
-                drop(g);
-                continue;
             }
             let now = store::now_ms();
             // 2 秒内同代数的重复请求直接复用结果，避免启动时被调用两次而扫两遍
@@ -124,21 +126,31 @@ pub fn run_scan(app: &AppHandle) -> SessionsPayload {
             g.data_gen
         };
 
-        let data = sessions::list_all();
-        if let Ok(v) = serde_json::to_value(&data) {
-            store::write_snapshot_json(&v);
-        }
+        let scanned = std::panic::catch_unwind(sessions::list_all);
 
         let mut g = match mgr.mu.lock() {
             Ok(g) => g,
-            Err(_) => return data,
+            Err(_) => return SessionsPayload::default(),
         };
         g.scanning = false;
+        mgr.cv.notify_all();
+        let data = match scanned {
+            Ok(data) => data,
+            Err(_) => {
+                store::app_log("scan panicked; keeping previous snapshot");
+                return g.latest.clone().unwrap_or_default();
+            }
+        };
         let stale = g.data_gen != gen;
         if !stale {
+            // 校验、落盘、发布必须与归档/删除的缓存更新按同一把锁排序。
+            if let Ok(v) = serde_json::to_value(&data) {
+                store::write_snapshot_json(&v);
+            }
             g.latest = Some(data.clone());
             g.last_scan_at = store::now_ms();
             g.last_scan_gen = gen as i64;
+            let _ = app.emit("sessions:updated", &data);
         }
         mgr.cv.notify_all();
         drop(g);
@@ -148,7 +160,6 @@ pub fn run_scan(app: &AppHandle) -> SessionsPayload {
             continue;
         }
         store::app_log(&format!("scan ok gen={gen} n={}", data.sessions.len()));
-        let _ = app.emit("sessions:updated", &data);
         return data;
     }
 }
@@ -182,9 +193,15 @@ pub fn sessions_export(platform: String, id: String, title: String) -> Result<St
 }
 
 #[tauri::command(async)]
-pub fn sessions_archive(app: AppHandle, platform: String, id: String, value: bool) -> Result<bool, String> {
+pub fn sessions_archive(
+    app: AppHandle,
+    platform: String,
+    id: String,
+    value: bool,
+) -> Result<bool, String> {
     let r = store::set_archived(&platform, &id, value)?;
-    app.state::<ScanManager>().set_archived(&[(platform, id)], value);
+    app.state::<ScanManager>()
+        .set_archived(&[(platform, id)], value);
     Ok(r)
 }
 
@@ -196,7 +213,11 @@ pub struct ItemRef {
 }
 
 #[tauri::command(async)]
-pub fn sessions_archive_many(app: AppHandle, items: Vec<ItemRef>, value: bool) -> Result<usize, String> {
+pub fn sessions_archive_many(
+    app: AppHandle,
+    items: Vec<ItemRef>,
+    value: bool,
+) -> Result<usize, String> {
     let pairs: Vec<(String, String)> = items.into_iter().map(|i| (i.platform, i.id)).collect();
     let n = store::set_archived_many(&pairs, value)?;
     app.state::<ScanManager>().set_archived(&pairs, value);
@@ -250,7 +271,11 @@ fn write_export(
 ) -> Result<ExportResult, String> {
     let dir = target_dir.unwrap_or_else(export_dir);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join(format!("{}_{platform}_{}.md", safe_name(title), safe_id(id)));
+    let file = dir.join(format!(
+        "{}_{platform}_{}.md",
+        safe_name(title),
+        safe_id(id)
+    ));
     fs::write(&file, content).map_err(|e| e.to_string())?;
     Ok(ExportResult {
         path: file.to_string_lossy().to_string(),
@@ -263,7 +288,9 @@ fn resolve_path(p: &str) -> Result<PathBuf, String> {
     if path.is_absolute() {
         Ok(path)
     } else {
-        Ok(std::env::current_dir().map_err(|e| e.to_string())?.join(path))
+        Ok(std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(path))
     }
 }
 
@@ -290,7 +317,10 @@ pub fn file_export(
 }
 
 #[tauri::command(async)]
-pub fn sessions_export_many(items: Vec<Session>, target_dir: Option<String>) -> Result<ExportManyResult, String> {
+pub fn sessions_export_many(
+    items: Vec<Session>,
+    target_dir: Option<String>,
+) -> Result<ExportManyResult, String> {
     let out_dir = match target_dir.filter(|s| !s.trim().is_empty()) {
         Some(d) => resolve_path(d.trim())?,
         None => export_dir(),
@@ -360,9 +390,15 @@ pub fn sessions_delete(
         exported = Some(write_export(&platform, &id, &session.title, &md, None)?);
     }
 
-    let record = delete::remove(&platform, &id, &session)?;
-    store::set_archived(&platform, &id, false)?;
-    app.state::<ScanManager>().remove_sessions(&[(platform, id)]);
+    let record = delete::remove(&platform, &id, &session).map_err(|error| {
+        app.state::<ScanManager>().invalidate();
+        error
+    })?;
+    if let Err(error) = store::set_archived(&platform, &id, false) {
+        store::app_log(&format!("session deleted; archive cleanup failed: {error}"));
+    }
+    app.state::<ScanManager>()
+        .remove_sessions(&[(platform, id)]);
     Ok(DeleteResult { record, exported })
 }
 
@@ -392,7 +428,9 @@ pub fn sessions_delete_many(
                 write_export(&it.platform, &it.id, &it.title, &md, None)?;
             }
             delete::remove(&it.platform, &it.id, it)?;
-            store::set_archived(&it.platform, &it.id, false)?;
+            if let Err(error) = store::set_archived(&it.platform, &it.id, false) {
+                store::app_log(&format!("session deleted; archive cleanup failed: {error}"));
+            }
             Ok(())
         })();
         match attempt {
@@ -404,12 +442,21 @@ pub fn sessions_delete_many(
                 deleted_keys.push(format!("{}:{}", it.platform, it.id));
                 deleted_pairs.push((it.platform.clone(), it.id.clone()));
             }
-            Err(e) => errors.push(format!("{}: {e}", it.title)),
+            Err(e) => {
+                app.state::<ScanManager>().invalidate();
+                errors.push(format!("{}: {e}", it.title));
+            }
         }
     }
 
     app.state::<ScanManager>().remove_sessions(&deleted_pairs);
-    Ok(DeleteManyResult { deleted, skipped, exported, errors, deleted_keys })
+    Ok(DeleteManyResult {
+        deleted,
+        skipped,
+        exported,
+        errors,
+        deleted_keys,
+    })
 }
 
 /* ---------- 隔离区 ---------- */
@@ -521,7 +568,10 @@ pub fn fs_list_dir(app: AppHandle, dir_path: Option<String>) -> Result<DirListin
     let current = if target.is_dir() {
         target.clone()
     } else {
-        target.parent().map(|p| p.to_path_buf()).unwrap_or(target.clone())
+        target
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or(target.clone())
     };
     let parent = current.parent().map(|p| p.to_string_lossy().to_string());
 
@@ -551,7 +601,11 @@ pub fn fs_list_dir(app: AppHandle, dir_path: Option<String>) -> Result<DirListin
     }
     items.sort_by(|a, b| {
         if a.is_dir != b.is_dir {
-            return if a.is_dir { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+            return if a.is_dir {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
         }
         a.name
             .to_lowercase()
@@ -565,7 +619,10 @@ pub fn fs_list_dir(app: AppHandle, dir_path: Option<String>) -> Result<DirListin
         if let Some(p) = path {
             let s = p.to_string_lossy().to_string();
             if !s.is_empty() && p.exists() && seen.insert(s.clone()) {
-                shortcuts.push(Shortcut { label: label.to_string(), path: s });
+                shortcuts.push(Shortcut {
+                    label: label.to_string(),
+                    path: s,
+                });
             }
         }
     };

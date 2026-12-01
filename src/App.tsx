@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import {
   archive,
@@ -8,7 +8,6 @@ import {
   exportMany,
   listSessions,
   onSessionsUpdated,
-  readSession,
   exportFile,
   remove,
   removeMany,
@@ -20,11 +19,11 @@ import {
   trashPurgeAll,
   trashRestore,
 } from "./api";
-import type { Message, PlatformInfo, Session, TrashItem, UpdateCheckResult } from "./api";
+import type { PlatformInfo, Session, TrashItem, UpdateCheckResult } from "./api";
+import { useSessionPreview } from "./useSessionPreview";
+import MessageContent from "./MessageContent";
 import PathPickerModal from "./PathPickerModal";
 import UpdateModal from "./UpdateModal";
-
-const Markdown = lazy(() => import("./Markdown"));
 
 const PLATFORM_COLOR: Record<string, string> = {
   codex: "#4a7392",
@@ -88,9 +87,11 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState<string>("all");
-  const [selected, setSelected] = useState<Session | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [loadingMsg, setLoadingMsg] = useState(false);
+  const preview = useSessionPreview((e) => flash(`读取会话失败：${friendly(e)}`));
+  const { selected, setSelected, messages, loadingMsg } = preview;
+  const listRequest = useRef(0);
+  const archiving = useRef(new Set<string>());
+  const [archiveBusy, setArchiveBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [trash, setTrash] = useState<TrashItem[]>([]);
   const [showTrash, setShowTrash] = useState(false);
@@ -141,15 +142,17 @@ export default function App() {
   const [showUpdate, setShowUpdate] = useState(false);
 
   async function load(force = false) {
+    const version = ++listRequest.current;
     setLoading(true);
     try {
       const data = await listSessions(force);
+      if (version !== listRequest.current) return;
       setSessions(data.sessions);
       setPlatforms(data.platforms);
     } catch (e) {
-      flash(`读取失败：${friendly(e)}`);
+      if (version === listRequest.current) flash(`读取失败：${friendly(e)}`);
     } finally {
-      setLoading(false);
+      if (version === listRequest.current) setLoading(false);
     }
   }
 
@@ -176,6 +179,7 @@ export default function App() {
         .catch(() => {});
     }, 1500);
     return () => {
+      listRequest.current++;
       window.clearTimeout(t);
       window.clearTimeout(u);
     };
@@ -184,6 +188,7 @@ export default function App() {
   // 后台扫描完成后主进程会推送最新结果，替换掉启动时用的快照
   useEffect(() => {
     const off = onSessionsUpdated((data) => {
+      listRequest.current++;
       setSessions(data.sessions);
       setPlatforms(data.platforms);
       setLoading(false);
@@ -485,23 +490,18 @@ export default function App() {
   }, [sessions, query, platform, archFilter]);
 
   async function open(s: Session) {
-    setSelected(s);
-    setMessages([]);
     setActiveIdx(-1);
     setMapOpen(false);
-    setLoadingMsg(true);
-    try {
-      setMessages(await readSession(s.platform, s.id));
-    } catch (e) {
-      flash(`读取会话失败：${friendly(e)}`);
-    } finally {
-      setLoadingMsg(false);
-    }
+    await preview.open(s);
   }
 
   async function toggleArchive() {
     if (!selected) return;
     const target = selected;
+    const key = keyOf(target);
+    if (archiving.current.has(key)) return;
+    archiving.current.add(key);
+    setArchiveBusy(true);
     const archived = !target.archived;
 
     // 先动界面，再落盘；失败回滚，避免「点了没反应」
@@ -516,7 +516,7 @@ export default function App() {
       await archive(target.platform, target.id, archived);
       flash(archived ? "已归档" : "已取消归档");
     } catch (e) {
-      setSelected(target);
+      setSelected((current) => current && keyOf(current) === key ? target : current);
       setSessions((prev) =>
         prev.map((x) =>
           x.platform === target.platform && x.id === target.id
@@ -525,6 +525,9 @@ export default function App() {
         )
       );
       flash(`操作失败：${friendly(e)}`);
+    } finally {
+      archiving.current.delete(key);
+      setArchiveBusy(archiving.current.size > 0);
     }
   }
 
@@ -544,7 +547,7 @@ export default function App() {
       run: async () => {
         try {
           const res = await remove(target.platform, target.id, target, { exportFirst });
-          setSelected(null);
+          preview.close(target);
           setSessions((prev) =>
             prev.filter((x) => !(x.platform === target.platform && x.id === target.id))
           );
@@ -552,6 +555,8 @@ export default function App() {
           flash(res.exported ? `已导出并移入隔离区\n${res.exported.path}` : "已移入隔离区");
         } catch (e) {
           flash(`删除失败：${friendly(e)}`);
+          await refreshTrash();
+          await load(true);
         }
       },
     });
@@ -867,11 +872,11 @@ export default function App() {
             <div className="drawer-head">
               <div className="drawer-top">
                 <h3>{selected.title}</h3>
-                <button className="icon-btn" onClick={() => setSelected(null)} title="关闭预览">✕</button>
+                <button className="icon-btn" onClick={() => preview.close()} title="关闭预览">✕</button>
               </div>
               <div className="mono">{selected.cwd ?? selected.path}</div>
               <div className="drawer-actions">
-                <button onClick={toggleArchive}>{selected.archived ? "取消归档" : "归档"}</button>
+                <button onClick={toggleArchive} disabled={archiveBusy}>{selected.archived ? "取消归档" : "归档"}</button>
                 <button onClick={copyMarkdown}>复制 MD</button>
                 <button onClick={saveMarkdown}>保存 .md</button>
                 <button
@@ -893,7 +898,7 @@ export default function App() {
                 {loadingMsg && <div className="empty">读取中…</div>}
                 {!loadingMsg && messages.length === 0 && <div className="empty">没有可显示的消息</div>}
                 {messages.map((m, i) => (
-                  <div key={i} className={`msg ${m.role}`} data-idx={i} id={`msg-${i}`}>
+                  <div key={`${selected.platform}:${selected.id}:${i}`} className={`msg ${m.role}`} data-idx={i} id={`msg-${i}`}>
                     <div className="who">
                       <span className="who-label">
                         {m.role === "user" ? "用户" : m.role === "system" ? "系统" : "助手"}
@@ -902,9 +907,7 @@ export default function App() {
                     </div>
                     <div className="msg-body">
                       <MsgCopyBtn text={m.text} />
-                      <Suspense fallback={<div className="md" style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>}>
-                        <Markdown text={m.text} />
-                      </Suspense>
+                      <MessageContent text={m.text} />
                     </div>
                   </div>
                 ))}

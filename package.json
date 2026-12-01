@@ -1,10 +1,11 @@
 {
   "name": "session-dock",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "private": true,
   "description": "SessionDock — Unified local session manager for AI coding agents (Tauri 2 + Rust)",
   "type": "module",
   "scripts": {
+    "test": "vitest run",
     "dev:vite": "vite",
     "dev": "node scripts/tauri.mjs dev",
     "build": "tsc --noEmit && vite build",
@@ -26,9 +27,12 @@
     "@tauri-apps/cli": "^2",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
+    "@types/react-test-renderer": "^18.3.2",
     "@vitejs/plugin-react": "^4.3.4",
+    "react-test-renderer": "^18.3.1",
     "typescript": "^5.6.3",
-    "vite": "^5.4.11"
+    "vite": "^5.4.11",
+    "vitest": "^2.1.9"
   },
   "author": {
     "name": "Yan",

@@ -1,8 +1,10 @@
 //! Claude Code：~/.claude/projects 下深度 <= 2 的 .jsonl
 
 use super::*;
+use serde_json::Map;
 use serde_json::Value;
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 fn projects_root() -> PathBuf {
@@ -15,7 +17,13 @@ fn projects_root() -> PathBuf {
     store::home_dir().join(".claude").join("projects")
 }
 
-fn walk(dir: &Path, out: &mut Vec<Session>, depth: usize) {
+fn walk(
+    dir: &Path,
+    out: &mut Vec<Session>,
+    depth: usize,
+    old: &Value,
+    next: &mut Map<String, Value>,
+) {
     if depth > 2 {
         return;
     }
@@ -25,11 +33,34 @@ fn walk(dir: &Path, out: &mut Vec<Session>, depth: usize) {
     };
     for entry in entries.flatten() {
         let full = entry.path();
+        if entry.file_type().map(|ft| ft.is_symlink()).unwrap_or(true) {
+            continue;
+        }
         if full.is_dir() {
-            walk(&full, out, depth + 1);
+            walk(&full, out, depth + 1, old, next);
         } else if file_name_of(&full).ends_with(".jsonl") {
-            if let Some(s) = summarize(&full) {
-                out.push(s);
+            let Some(stamp) = file_stamp(&full) else {
+                continue;
+            };
+            let key = full.to_string_lossy().to_string();
+            let cached = old.get(&key).filter(|e| e.get("stamp") == Some(&stamp));
+            let summary = if let Some(entry) = cached {
+                match entry.get("session") {
+                    Some(Value::Null) => None,
+                    Some(value) => serde_json::from_value::<Session>(value.clone())
+                        .ok()
+                        .or_else(|| summarize(&full)),
+                    None => summarize(&full),
+                }
+            } else {
+                summarize(&full)
+            };
+            // 活跃文件在扫描中又被追加时，不把这次摘要当作有效缓存。
+            if summary.is_some() && file_stamp(&full).as_ref() == Some(&stamp) {
+                next.insert(key, serde_json::json!({"stamp": stamp, "session": summary}));
+            }
+            if let Some(session) = summary {
+                out.push(session);
             }
         }
     }
@@ -37,23 +68,55 @@ fn walk(dir: &Path, out: &mut Vec<Session>, depth: usize) {
 
 pub fn list() -> Result<Vec<Session>, String> {
     let mut out = Vec::new();
-    walk(&projects_root(), &mut out, 0);
+    let cache = store::read_json_cache("claude-index.json");
+    let old = if cache.get("version").and_then(Value::as_u64) == Some(1) {
+        cache.get("entries").cloned().unwrap_or_default()
+    } else {
+        Value::Null
+    };
+    let mut next = Map::new();
+    walk(&projects_root(), &mut out, 0, &old, &mut next);
+    let entries = Value::Object(next);
+    if old != entries {
+        store::write_json_cache(
+            "claude-index.json",
+            &serde_json::json!({"version": 1, "entries": entries}),
+        );
+    }
     Ok(out)
 }
 
-/// 逐行扫一遍汇总元数据；单文件可能十几 MB，但只在刷新时执行
+fn file_stamp(file: &Path) -> Option<Value> {
+    let metadata = fs::metadata(file).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos()
+        .to_string();
+    Some(serde_json::json!({"size": metadata.len(), "modified": modified}))
+}
+
+/// 逐行读取，不把整个日志载入内存；未变化的文件由 list 的摘要缓存复用。
 fn summarize(file: &Path) -> Option<Session> {
-    let content = read_text_lossy(file).ok()?;
+    let mut reader = BufReader::new(fs::File::open(file).ok()?);
+    let mut bytes = Vec::new();
     let mut title = String::new();
     let mut cwd: Option<String> = None;
     let mut first_user = String::new();
     let mut count = 0i64;
 
-    for line in content.split('\n') {
+    loop {
+        bytes.clear();
+        if reader.read_until(b'\n', &mut bytes).ok()? == 0 {
+            break;
+        }
+        let line = String::from_utf8_lossy(&bytes);
         if line.is_empty() {
             continue;
         }
-        let v: Value = match serde_json::from_str(line) {
+        let v: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(_) => continue,
         };
@@ -90,7 +153,11 @@ fn summarize(file: &Path) -> Option<Session> {
         return None;
     }
     if title.is_empty() {
-        title = if first_user.is_empty() { "(无标题)".to_string() } else { first_user };
+        title = if first_user.is_empty() {
+            "(无标题)".to_string()
+        } else {
+            first_user
+        };
     }
     let mtime = store::mtime_ms(file).map(|v| v as i64);
     Some(Session {
@@ -155,7 +222,10 @@ pub fn read(id: &str) -> Result<Vec<Message>, String> {
         if text.is_empty() || text.starts_with("<local-command") {
             continue;
         }
-        let ts = v.get("timestamp").and_then(Value::as_str).and_then(parse_date_ms);
+        let ts = v
+            .get("timestamp")
+            .and_then(Value::as_str)
+            .and_then(parse_date_ms);
         out.push(Message::new(role, text.to_string(), ts));
     }
     Ok(out)

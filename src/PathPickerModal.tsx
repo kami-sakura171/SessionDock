@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listDir, mkdir } from "./api";
 import type { DirItem, DirListing } from "./api";
 
@@ -32,21 +32,26 @@ export default function PathPickerModal({ mode, defaultFileName = "session.md", 
   const [newFolderMode, setNewFolderMode] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const navigation = useRef(0);
 
   async function navigate(dir?: string) {
+    const version = ++navigation.current;
     setLoading(true);
     setErr("");
     try {
       const data = await listDir(dir);
+      if (version !== navigation.current) return;
       setListing(data);
       setPathInput(data.current);
       setSelectedPath(null);
       localStorage.setItem("lastExportDir", data.current);
     } catch (e) {
+      if (version !== navigation.current) return;
       const msg = String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+':\s*/, "");
       if (!listing && dir) {
         try {
           const fallback = await listDir(undefined);
+          if (version !== navigation.current) return;
           setListing(fallback);
           setPathInput(fallback.current);
           setSelectedPath(null);
@@ -57,32 +62,35 @@ export default function PathPickerModal({ mode, defaultFileName = "session.md", 
           // ignore secondary error
         }
       }
-      setErr(msg);
+      if (version === navigation.current) setErr(msg);
     } finally {
-      setLoading(false);
+      if (version === navigation.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     const saved = localStorage.getItem("lastExportDir") || undefined;
     navigate(saved);
+    return () => { navigation.current++; };
   }, []);
 
   async function handleCreateFolder() {
     if (!listing || !newFolderName.trim()) return;
+    const version = navigation.current;
     setErr("");
     try {
       const created = await mkdir(listing.current, newFolderName.trim());
+      if (version !== navigation.current) return;
       setNewFolderName("");
       setNewFolderMode(false);
       await navigate(created);
     } catch (e) {
-      setErr(String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+':\s*/, ""));
+      if (version === navigation.current) setErr(String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+':\s*/, ""));
     }
   }
 
   async function handleConfirm(overrideName?: string) {
-    if (!listing || submitting) return;
+    if (!listing || loading || submitting) return;
     setSubmitting(true);
     try {
       if (mode === "pick-dir") {
@@ -257,7 +265,7 @@ export default function PathPickerModal({ mode, defaultFileName = "session.md", 
           <button
             type="button"
             className="primary"
-            disabled={!listing || submitting}
+            disabled={!listing || loading || submitting}
             onClick={() => handleConfirm()}
           >
             {submitting ? "导出中…" : mode === "save-file" ? "保存导出" : "导出到此文件夹"}

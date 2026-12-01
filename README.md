@@ -51,6 +51,7 @@ Pre-built Windows installers are available on the [Releases](https://github.com/
 npm install
 npm run dev      # Start Vite dev server & Tauri
 npm run build    # Type-check & build frontend assets
+npm test         # Frontend regression tests
 npm run dist     # Build Windows NSIS installer (GNU toolchain)
 ```
 
@@ -100,5 +101,6 @@ npm run dist     # Build Windows NSIS installer (GNU toolchain)
 npm install
 npm run dev      # 启动 Vite 开发服务器与 Tauri
 npm run build    # TypeScript 类型检查与前端构建
+npm test         # 前端回归测试
 npm run dist     # 打包 Windows NSIS 安装包（GNU 工具链）
 ```
