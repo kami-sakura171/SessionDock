@@ -103,6 +103,7 @@ const restoreMath = (html: string, store: string[]) =>
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const foldRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lineCount = useMemo(() => (text ? text.split(/\r?\n/).length : 0), [text]);
   const [needsFold, setNeedsFold] = useState(() => lineCount > 10);
@@ -113,6 +114,18 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
     setNeedsFold(lineCount > 10);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [text, lineCount]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onOutsideClick = (e: PointerEvent) => {
+      if (foldRef.current && !foldRef.current.contains(e.target as Node)) {
+        setExpanded(false);
+        if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      }
+    };
+    document.addEventListener("pointerdown", onOutsideClick, true);
+    return () => document.removeEventListener("pointerdown", onOutsideClick, true);
+  }, [expanded]);
 
   const html = useMemo(() => {
     if (!text) return "";
@@ -172,17 +185,8 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
 
   return (
     <div
+      ref={foldRef}
       className={needsFold ? `md-fold ${expanded ? "expanded" : ""}` : undefined}
-      onMouseLeave={
-        needsFold
-          ? () => {
-              if (expanded) {
-                setExpanded(false);
-                if (scrollRef.current) scrollRef.current.scrollTop = 0;
-              }
-            }
-          : undefined
-      }
     >
       <div className={needsFold ? "md-fold-scroll" : undefined} ref={scrollRef}>
         <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />
