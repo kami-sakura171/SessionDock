@@ -38,6 +38,7 @@ export type PlatformInfo = {
   label: string;
   count: number;
   error: string | null;
+  canDelete?: boolean;
 };
 
 export type DirItem = {

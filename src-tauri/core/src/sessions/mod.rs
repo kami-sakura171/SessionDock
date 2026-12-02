@@ -6,6 +6,7 @@ pub mod claude;
 pub mod codex;
 pub mod cursor;
 pub mod deepseek;
+pub mod gemini;
 pub mod hermes;
 pub mod kiro;
 pub mod pi;
@@ -61,6 +62,13 @@ pub struct PlatformInfo {
     pub label: String,
     pub count: usize,
     pub error: Option<String>,
+    /// 兼容旧启动快照；新扫描会按后端实际能力覆盖此值。
+    #[serde(default = "default_can_delete")]
+    pub can_delete: bool,
+}
+
+fn default_can_delete() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -82,6 +90,7 @@ pub const ADAPTERS: &[Adapter] = &[
     Adapter { id: "claude", label: "Claude Code", list: claude::list, read: claude::read },
     Adapter { id: "cursor", label: "Cursor", list: cursor::list, read: cursor::read },
     Adapter { id: "antigravity", label: "Antigravity", list: antigravity::list, read: antigravity::read },
+    Adapter { id: "gemini", label: "Gemini CLI", list: gemini::list, read: gemini::read },
     Adapter { id: "hermes", label: "Hermes", list: hermes::list, read: hermes::read },
     Adapter { id: "pi", label: "Pi", list: pi::list, read: pi::read },
     Adapter { id: "vscode", label: "VS Code", list: vscode::list, read: vscode::read },
@@ -97,7 +106,7 @@ pub fn label_of(platform: &str) -> String {
         .unwrap_or_else(|| platform.to_string())
 }
 
-/// 八个平台并发扫描（rayon），平台间互不影响，单个平台失败只记 error
+/// 各平台并发扫描（rayon），平台间互不影响，单个平台失败只记 error
 pub fn list_all() -> SessionsPayload {
     let archived = store::archived_map();
     let results: Vec<(String, String, Vec<Session>, Option<String>)> = ADAPTERS
@@ -119,7 +128,8 @@ pub fn list_all() -> SessionsPayload {
             r.archived = r.archived || archived.contains_key(&store::key_of(&r.platform, &r.id));
             sessions.push(r);
         }
-        platforms.push(PlatformInfo { platform: id, label, count, error });
+        let can_delete = crate::delete::supports_deletion(&id);
+        platforms.push(PlatformInfo { platform: id, label, count, error, can_delete });
     }
 
     sessions.sort_by(|a, b| b.updated_at.unwrap_or(0).cmp(&a.updated_at.unwrap_or(0)));

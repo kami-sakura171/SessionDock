@@ -378,6 +378,12 @@ pub fn sessions_delete(
     session: Session,
     options: Option<DeleteOptions>,
 ) -> Result<DeleteResult, String> {
+    if !delete::supports_deletion(&platform) {
+        return Err(format!(
+            "{} 暂不支持隔离区删除，可使用本地归档",
+            sessions::label_of(&platform)
+        ));
+    }
     let archived = store::is_archived(&platform, &id) || session.archived;
     if !archived {
         return Err("仅允许删除已归档的会话".to_string());
@@ -418,7 +424,7 @@ pub fn sessions_delete_many(
 
     for it in &items {
         let archived = store::is_archived(&it.platform, &it.id) || it.archived;
-        if !archived {
+        if !archived || !delete::supports_deletion(&it.platform) {
             skipped += 1;
             continue;
         }

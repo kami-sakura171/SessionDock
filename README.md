@@ -13,7 +13,7 @@
 
 **SessionDock** is a lightweight desktop application built with **Tauri 2 (Rust)** and **React + TypeScript** for browsing, searching, exporting, archiving, and safely deleting local chat sessions across multiple AI coding agents.
 
-### Supported Platforms (9)
+### Supported Platforms (10)
 
 | Platform | Local Data Source |
 | :--- | :--- |
@@ -21,11 +21,14 @@
 | **Claude Code** | `~/.claude/projects` (`*.jsonl`) |
 | **Cursor** | `%APPDATA%/Cursor/User/globalStorage/state.vscdb` |
 | **Antigravity** | `~/.gemini/antigravity/brain` (`transcript/*.jsonl`) |
+| **Gemini CLI** | `~/.gemini/tmp/*/chats/session-*.json` / `session-*.jsonl` |
 | **DeepSeek Harness** | `~/.dsh/sessions` (`session.v4.jsonl.zstd`) |
 | **Hermes** | `%LOCALAPPDATA%/hermes/state.db` |
 | **Pi** | `~/.pi/agent/sessions` (`*.jsonl`) |
 | **VS Code** | `%APPDATA%/Code/User/workspaceStorage/*/chatSessions` |
 | **Kiro** | `%APPDATA%/Kiro/User/globalStorage/kiro.kiroagent` |
+
+Gemini CLI supports browsing, searching, Markdown export, and local archiving. Quarantine deletion is not enabled yet; batch deletion skips Gemini sessions. JSON and JSONL histories are supported, including message patches and rewinds. The scanner honors `GEMINI_CLI_HOME` (sessions are then under `<GEMINI_CLI_HOME>/.gemini/tmp/`). Tool calls and thoughts are omitted from the preview, and attachments appear as placeholders. Subagent sessions are hidden.
 
 ### Key Features
 
@@ -63,7 +66,7 @@ npm run dist     # Build Windows NSIS installer (GNU toolchain)
 
 **SessionDock** 是一款基于 **Tauri 2（Rust）** 与 **React + TypeScript** 构建的轻量级桌面应用，用于统一浏览、搜索、导出、归档以及安全清理本机多个 AI 编程助手的本地对话记录。
 
-### 支持平台（9 个）
+### 支持平台（10 个）
 
 | 平台 | 本地数据来源 |
 | :--- | :--- |
@@ -71,11 +74,14 @@ npm run dist     # Build Windows NSIS installer (GNU toolchain)
 | **Claude Code** | `~/.claude/projects`（`*.jsonl`） |
 | **Cursor** | `%APPDATA%/Cursor/User/globalStorage/state.vscdb` |
 | **Antigravity** | `~/.gemini/antigravity/brain`（`transcript/*.jsonl`） |
+| **Gemini CLI** | `~/.gemini/tmp/*/chats/session-*.json` / `session-*.jsonl` |
 | **DeepSeek Harness** | `~/.dsh/sessions`（`session.v4.jsonl.zstd`） |
 | **Hermes** | `%LOCALAPPDATA%/hermes/state.db` |
 | **Pi** | `~/.pi/agent/sessions`（`*.jsonl`） |
 | **VS Code** | `%APPDATA%/Code/User/workspaceStorage/*/chatSessions` |
 | **Kiro** | `%APPDATA%/Kiro/User/globalStorage/kiro.kiroagent` |
+
+Gemini CLI 支持浏览、搜索、Markdown 导出和本地归档，暂未启用隔离区删除，批量删除会跳过 Gemini 会话。同时兼容 JSON 和 JSONL 历史，包括消息补丁与回退；支持 `GEMINI_CLI_HOME`（会话位于 `<GEMINI_CLI_HOME>/.gemini/tmp/`）。预览省略工具调用和思考内容，附件显示为占位说明，默认隐藏子代理会话。
 
 ### 核心功能
 

@@ -547,7 +547,17 @@ fn is_file_platform(platform: &str) -> bool {
     )
 }
 
+pub fn supports_deletion(platform: &str) -> bool {
+    matches!(platform, "codex" | "cursor" | "hermes") || is_file_platform(platform)
+}
+
 pub fn remove(platform: &str, id: &str, session: &Session) -> Result<TrashItem, String> {
+    if !supports_deletion(platform) {
+        return Err(format!(
+            "{} 暂不支持隔离区删除，可使用本地归档",
+            crate::sessions::label_of(platform)
+        ));
+    }
     let _operation = store::TRASH_LOCK.lock().map_err(|e| e.to_string())?;
     let dir = store::new_trash_dir(platform, id)?;
 

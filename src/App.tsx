@@ -21,6 +21,7 @@ import {
 } from "./api";
 import type { PlatformInfo, Session, TrashItem, UpdateCheckResult } from "./api";
 import { useSessionPreview } from "./useSessionPreview";
+import { canDeleteSession } from "./sessionCapabilities";
 import MessageContent from "./MessageContent";
 import PathPickerModal from "./PathPickerModal";
 import UpdateModal from "./UpdateModal";
@@ -30,6 +31,7 @@ const PLATFORM_COLOR: Record<string, string> = {
   claude: "#c15f3c",
   cursor: "#6b8a63",
   antigravity: "#8a6a9e",
+  gemini: "#4285f4",
   hermes: "#a8823f",
   pi: "#6f7fa8",
   vscode: "#4f7d7a",
@@ -533,6 +535,10 @@ export default function App() {
 
   async function doDelete() {
     if (!selected) return;
+    if (!canDeleteSession(selected, platforms)) {
+      flash("Gemini CLI 暂不支持隔离区删除，可使用归档");
+      return;
+    }
     if (!selected.archived) {
       flash("只有已归档的会话才能删除");
       return;
@@ -712,14 +718,16 @@ export default function App() {
                   className="danger-outline"
                   onClick={() => {
                     const items = sessions.filter((x) => picked.has(keyOf(x)));
-                    const deletable = items.filter((x) => x.archived);
+                    const deletable = items.filter((x) => x.archived && canDeleteSession(x, platforms));
                     if (deletable.length === 0) {
-                      flash("所选会话中没有已归档的，无法删除");
+                      flash(items.some((x) => !canDeleteSession(x, platforms))
+                        ? "所选会话中没有可删除的已归档会话；Gemini CLI 暂不支持删除"
+                        : "所选会话中没有已归档的，无法删除");
                       return;
                     }
                     setConfirmBox({
                       title: "批量移入隔离区",
-                      body: `已选择 ${items.length} 个会话，其中 ${deletable.length} 个已归档将被删除，${items.length - deletable.length} 个未归档会跳过。\n所有被删除的会话会先备份到隔离区。`,
+                      body: `已选择 ${items.length} 个会话，其中 ${deletable.length} 个已归档且支持删除的会话将被删除，${items.length - deletable.length} 个未归档或暂不支持删除的会话会跳过。\n所有被删除的会话会先备份到隔离区。`,
                       confirmText: `删除 ${deletable.length} 个`,
                       danger: true,
                       exportOption: true,
@@ -881,9 +889,9 @@ export default function App() {
                 <button onClick={saveMarkdown}>保存 .md</button>
                 <button
                   onClick={doDelete}
-                  disabled={!selected.archived}
-                  title={selected.archived ? "移入隔离区" : "仅限已归档的会话"}
-                  style={{ borderColor: selected.archived ? "#d13438" : undefined }}
+                  disabled={!selected.archived || !canDeleteSession(selected, platforms)}
+                  title={!canDeleteSession(selected, platforms) ? "Gemini CLI 暂不支持隔离区删除，可使用归档" : selected.archived ? "移入隔离区" : "仅限已归档的会话"}
+                  style={{ borderColor: selected.archived && canDeleteSession(selected, platforms) ? "#d13438" : undefined }}
                 >
                   删除
                 </button>
