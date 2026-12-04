@@ -311,6 +311,7 @@ mod tests {
                         other => panic!("mock server did not receive expected request: {other:?}"),
                     }
                 };
+                connection.set_nonblocking(false).unwrap();
                 connection
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .unwrap();

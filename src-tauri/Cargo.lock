@@ -3612,7 +3612,7 @@ dependencies = [
 
 [[package]]
 name = "session-dock"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "chrono",
  "regex",
@@ -3628,7 +3628,7 @@ dependencies = [
 
 [[package]]
 name = "session-dock-core"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "base64 0.23.1",
  "chrono",

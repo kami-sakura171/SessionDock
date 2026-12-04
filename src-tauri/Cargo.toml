@@ -1,6 +1,6 @@
 [package]
 name = "session-dock"
-version = "0.2.12"
+version = "0.2.13"
 description = "SessionDock — Unified local session manager for AI coding agents"
 authors = ["Yan"]
 edition = "2021"

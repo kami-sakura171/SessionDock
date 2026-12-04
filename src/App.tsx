@@ -24,19 +24,21 @@ import { canDeleteSession } from "./sessionCapabilities";
 import MessageContent from "./MessageContent";
 import PathPickerModal from "./PathPickerModal";
 import UpdateModal from "./UpdateModal";
+import SessionSidebar, { PLATFORM_COLOR, SidebarIcon } from "./SessionSidebar";
+import ResizableSidebar from "./ResizableSidebar";
+import ResizablePane from "./ResizablePane";
+import { scrollWithin } from "./conversationScroll";
+import { buildProjectIndex, filterSessions } from "./sessionProjects";
+import type { SidebarMode } from "./sessionProjects";
 
-const PLATFORM_COLOR: Record<string, string> = {
-  codex: "#4a7392",
-  claude: "#c15f3c",
-  cursor: "#6b8a63",
-  antigravity: "#8a6a9e",
-  gemini: "#4285f4",
-  hermes: "#a8823f",
-  pi: "#6f7fa8",
-  vscode: "#4f7d7a",
-  kiro: "#a3607a",
-  deepseek: "#4d6bfe",
-};
+function savedSidebarMode(): SidebarMode {
+  try { return localStorage.getItem("sidebarGroupBy") === "project" ? "project" : "platform"; }
+  catch { return "platform"; }
+}
+function savedSidebarCollapsed() {
+  try { return localStorage.getItem("sidebarCollapsed") === "true"; }
+  catch { return false; }
+}
 
 const fmtTime = (ms: number | null) => {
   if (!ms) return "—";
@@ -86,6 +88,21 @@ export default function App() {
   const { sessions, setSessions, platforms, loading, refreshing, refreshFeedback, load, refresh } = useSessions(flash);
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState<string>("all");
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(savedSidebarMode);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(savedSidebarCollapsed);
+  const [project, setProject] = useState("all");
+  const projects = useMemo(() => buildProjectIndex(sessions), [sessions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("sidebarGroupBy", sidebarMode);
+      localStorage.setItem("sidebarCollapsed", String(sidebarCollapsed));
+    } catch { /* 偏好设置保存失败不影响会话浏览 */ }
+  }, [sidebarMode, sidebarCollapsed]);
+
+  useEffect(() => {
+    if (!loading && project !== "all" && !projects.groups.some((group) => group.key === project)) setProject("all");
+  }, [loading, project, projects]);
   const preview = useSessionPreview((e) => flash(`读取会话失败：${friendly(e)}`));
   const { selected, setSelected, messages, loadingMsg } = preview;
   const archiving = useRef(new Set<string>());
@@ -102,13 +119,8 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const scrollRaf = useRef<number>(0);
   const manualJumpUntil = useRef<number>(0);
+  const jumpFrame = useRef<number | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const drawerRef = useRef<HTMLElement>(null);
-  const guideRef = useRef<HTMLDivElement>(null);
-  const [drawerWidth, setDrawerWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem("drawerWidth"));
-    return Number.isFinite(saved) && saved >= 320 ? saved : 460;
-  });
   const DEFAULT_COLS = { platform: 144, project: 160, messages: 58, updatedAt: 132, status: 72 };
   const [colWidths, setColWidths] = useState<typeof DEFAULT_COLS>(() => {
     try {
@@ -180,63 +192,6 @@ export default function App() {
       toastTimer.current = null;
       setToast("");
     }, 3000);
-  }
-
-  // 主区与预览区之间的分隔条：拖动改宽度，双击复位，宽度记在本地
-  useEffect(() => {
-    const saved = Math.round(drawerWidth);
-    if (saved >= 320) localStorage.setItem("drawerWidth", String(saved));
-  }, [drawerWidth]);
-
-  // 窗口变小时，预览区自动收窄，避免把主表格挤没
-  useEffect(() => {
-    const onResize = () =>
-      setDrawerWidth((w) => Math.min(w, Math.max(320, window.innerWidth - 520)));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  /**
-   * 主区与预览区之间的分隔条：借鉴 VS Code / JetBrains 的辅助线拖拽模式，
-   * 拖拽过程中只用 GPU transform 移动 2px 指示线，零重排；松手时再一次性更新抽屉宽度。
-   */
-  function startResize(e: ReactMouseEvent) {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startWidth = drawerRef.current?.offsetWidth ?? drawerWidth;
-    const minW = 320;
-    const maxW = Math.max(360, window.innerWidth - 520);
-    let nextWidth = startWidth;
-    let raf = 0;
-
-    const guide = guideRef.current;
-    const initialLeft = window.innerWidth - startWidth;
-    if (guide) {
-      guide.style.display = "block";
-      guide.style.transform = `translateX(${initialLeft}px)`;
-    }
-
-    const applyGuide = () => {
-      raf = 0;
-      if (guide) guide.style.transform = `translateX(${window.innerWidth - nextWidth}px)`;
-    };
-
-    const onMove = (ev: MouseEvent) => {
-      nextWidth = Math.min(Math.max(startWidth + (startX - ev.clientX), minW), maxW);
-      if (!raf) raf = window.requestAnimationFrame(applyGuide);
-    };
-    const onUp = () => {
-      if (raf) window.cancelAnimationFrame(raf);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      document.body.classList.remove("resizing");
-      if (guide) guide.style.display = "none";
-      setDrawerWidth(nextWidth);
-    };
-
-    document.body.classList.add("resizing");
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
   }
 
   useEffect(() => {
@@ -375,8 +330,15 @@ export default function App() {
   useEffect(() => {
     if (!mapOpen || !tocListRef.current) return;
     const activeEl = tocListRef.current.querySelector(".toc-item.active") as HTMLElement | null;
-    activeEl?.scrollIntoView({ block: "nearest" });
+    if (activeEl) scrollWithin(tocListRef.current, activeEl, "nearest");
   }, [mapOpen, activeTurnIndex]);
+
+  useEffect(() => () => {
+    if (jumpFrame.current !== null) window.cancelAnimationFrame(jumpFrame.current);
+    jumpFrame.current = null;
+    if (scrollRaf.current) window.cancelAnimationFrame(scrollRaf.current);
+    scrollRaf.current = 0;
+  }, [selected?.platform, selected?.id]);
 
   function jumpTo(index: number) {
     const body = bodyRef.current;
@@ -385,11 +347,12 @@ export default function App() {
     setActiveIdx(index);
     const el = body.querySelector(`[data-idx="${index}"]`) as HTMLElement | null;
     if (!el) return;
-    // content-visibility: auto 下长距离 smooth 滚动会因沿途元素展开导致停在半路，
-    // 改为先立即跳过去触发视口排版，下一帧再二次校准对齐
-    el.scrollIntoView({ behavior: "auto", block: "start" });
-    window.requestAnimationFrame(() => {
-      el.scrollIntoView({ behavior: "auto", block: "start" });
+    // 只滚动消息区；下一帧校准 content-visibility 展开后的高度。
+    if (jumpFrame.current !== null) window.cancelAnimationFrame(jumpFrame.current);
+    scrollWithin(body, el, "start", 14);
+    jumpFrame.current = window.requestAnimationFrame(() => {
+      jumpFrame.current = null;
+      if (bodyRef.current === body && body.contains(el)) scrollWithin(body, el, "start", 14);
     });
   }
 
@@ -406,7 +369,7 @@ export default function App() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [turns.length, drawerWidth]);
+  }, [turns.length, selected !== null]);
 
   /** 滚动时高亮当前顶部的消息：rAF 节流 + 二分查找，长会话下避免全量 getBoundingClientRect */
   function onBodyScroll() {
@@ -444,20 +407,9 @@ export default function App() {
 
 
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return sessions.filter((s) => {
-      if (platform !== "all" && s.platform !== platform) return false;
-      if (archFilter === "archived" && !s.archived) return false;
-      if (archFilter === "unarchived" && s.archived) return false;
-      if (!q) return true;
-      return (
-        s.title.toLowerCase().includes(q) ||
-        (s.project ?? "").toLowerCase().includes(q) ||
-        (s.cwd ?? "").toLowerCase().includes(q)
-      );
-    });
-  }, [sessions, query, platform, archFilter]);
+  const filtered = useMemo(() => filterSessions(sessions, {
+    mode: sidebarMode, platform, project, projects, query, archive: archFilter,
+  }), [sessions, sidebarMode, platform, project, projects, query, archFilter]);
 
   async function open(s: Session) {
     setActiveIdx(-1);
@@ -567,11 +519,16 @@ export default function App() {
     });
   }
 
-  const total = platforms.reduce((n, p) => n + p.count, 0);
+  const total = sessions.length;
 
   return (
     <div className="app">
       <div className="titlebar" onMouseDown={startWindowDrag}>
+        <button type="button" className="winbtn sidebar-toggle" aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+          title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"} aria-expanded={!sidebarCollapsed} aria-controls="session-sidebar"
+          onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>
+          <SidebarIcon collapsed={sidebarCollapsed} />
+        </button>
         <div className="brand">
           SessionDock <span>本机 AI 会话统一管理</span>
         </div>
@@ -583,42 +540,24 @@ export default function App() {
         >
           {updateInfo?.hasUpdate ? `新版本 v${updateInfo.latestVersion}` : "检查更新"}
         </button>
-        <button className="winbtn" onClick={() => win.minimize()} title="最小化">—</button>
-        <button className="winbtn" onClick={() => win.toggleMaximize()} title="最大化">□</button>
-        <button className="winbtn close" onClick={() => win.close()} title="关闭">✕</button>
+        <div className="window-controls" role="group" aria-label="窗口控制">
+          <button type="button" className="winbtn window-control" onClick={() => win.minimize()} title="最小化" aria-label="最小化">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11" /></svg>
+          </button>
+          <button type="button" className="winbtn window-control" onClick={() => win.toggleMaximize()} title="最大化 / 还原" aria-label="最大化或还原">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.4" /></svg>
+          </button>
+          <button type="button" className="winbtn window-control close" onClick={() => win.close()} title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 3.5 9 9m0-9-9 9" /></svg>
+          </button>
+        </div>
       </div>
 
       <div className="body">
-        <aside className="sidebar">
-          <div className="side-title">平台</div>
-          <div className={`platform ${platform === "all" ? "active" : ""}`} onClick={() => setPlatform("all")}>
-            <span className="dot" style={{ background: "#c15f3c" }} />
-            <span className="name">全部</span>
-            <span className="count">{total}</span>
-          </div>
-
-          {platforms
-            .filter((p) => p.count > 0 || platform === p.platform)
-            .map((p) => (
-              <div
-                key={p.platform}
-                className={`platform ${platform === p.platform ? "active" : ""}`}
-                onClick={() => setPlatform(p.platform)}
-                title={p.error ? `读取异常：${p.error}` : undefined}
-              >
-                <span className="dot" style={{ background: PLATFORM_COLOR[p.platform] ?? "#a89e8e" }} />
-                <span className="name">{p.label}</span>
-                <span className="count">{p.count}</span>
-              </div>
-            ))}
-
-          <div style={{ flex: 1 }} />
-          <div className="platform" onClick={() => setShowTrash(true)}>
-            <span className="dot" style={{ background: "#8a6a9e" }} />
-            <span className="name">隔离区</span>
-            <span className="count">{trash.length}</span>
-          </div>
-        </aside>
+        {!sidebarCollapsed && <ResizableSidebar><SessionSidebar mode={sidebarMode} onModeChange={setSidebarMode}
+          platforms={platforms} projects={projects.groups} platform={platform} project={project}
+          onPlatformChange={setPlatform} onProjectChange={setProject} total={total}
+          trashCount={trash.length} onOpenTrash={() => setShowTrash(true)} /></ResizableSidebar>}
 
         <main className="main">
           <div className="toolbar">
@@ -838,14 +777,8 @@ export default function App() {
         </main>
 
         {selected && (
-          <>
-            <div
-              className="splitter"
-              onMouseDown={startResize}
-              onDoubleClick={() => setDrawerWidth(460)}
-              title="拖动调整宽度，双击复位"
-            />
-            <aside className="drawer" ref={drawerRef} style={{ width: drawerWidth }}>
+          <ResizablePane side="right">
+            <aside className="drawer" id="session-preview">
             <div className="drawer-head">
               <div className="drawer-top">
                 <h3>{selected.title}</h3>
@@ -923,7 +856,17 @@ export default function App() {
                   >
                     <div className="toc-head">
                       <span>对话索引</span>
-                      <span className="toc-badge">{activeTurnNo} / {turns.length}</span>
+                      <div className="toc-navigation">
+                        <button type="button" className="toc-jump" title="跳到第一条对话" aria-label="跳到第一条对话"
+                          onClick={() => jumpTo(turns[0].index)}>
+                          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 3h10M9 15V6m-4 4 4-4 4 4" /></svg>
+                        </button>
+                        <button type="button" className="toc-jump" title="跳到最后一条对话" aria-label="跳到最后一条对话"
+                          onClick={() => jumpTo(turns[turns.length - 1].index)}>
+                          <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 15h10M9 3v9m-4-4 4 4 4-4" /></svg>
+                        </button>
+                        <span className="toc-badge">{activeTurnNo} / {turns.length}</span>
+                      </div>
                     </div>
                     <div className="toc-list" ref={tocListRef}>
                       {turns.map((t) => (
@@ -943,7 +886,7 @@ export default function App() {
               )}
             </div>
             </aside>
-          </>
+          </ResizablePane>
         )}
       </div>
 
@@ -1076,7 +1019,6 @@ export default function App() {
         <div className="toast">{toast}</div>
       )}
 
-      <div className="splitter-guide" ref={guideRef} style={{ display: "none" }} />
     </div>
   );
 }
