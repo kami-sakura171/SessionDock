@@ -9,6 +9,86 @@ fn brain_root() -> PathBuf {
     store::home_dir().join(".gemini").join("antigravity").join("brain")
 }
 
+/// Decode URI bytes before interpreting the drive prefix (Antigravity encodes `:` too).
+fn workspace_path(uri: &str) -> Option<String> {
+    if !uri.get(..7)?.eq_ignore_ascii_case("file://") {
+        return None;
+    }
+    let raw = &uri[7..];
+    if raw.contains(['?', '#', '\\']) {
+        return None;
+    }
+    let (host, path) = raw.split_once('/')?;
+    let mut bytes = Vec::new();
+    let mut input = path.bytes();
+    while let Some(byte) = input.next() {
+        if byte == b'%' {
+            let hi = (input.next()? as char).to_digit(16)?;
+            let lo = (input.next()? as char).to_digit(16)?;
+            bytes.push((hi * 16 + lo) as u8);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    let path = String::from_utf8(bytes).ok()?;
+    if path.chars().any(|c| c.is_control()) || path.contains('\\') {
+        return None;
+    }
+    let path = if path.len() == 3 && path.as_bytes()[1..] == *b":/" {
+        path.as_str()
+    } else {
+        path.trim_end_matches('/')
+    };
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        if host.contains(['%', ':', '@']) || path.is_empty() {
+            return None;
+        }
+        return Some(format!("\\\\{}\\{}", host, path.replace('/', "\\")));
+    }
+    let b = path.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1..3] == *b":/" {
+        return Some(format!(
+            "{}:{}",
+            (b[0] as char).to_ascii_uppercase(),
+            path[2..].replace('/', "\\")
+        ));
+    }
+    // Reject malformed drive paths rather than exposing them as POSIX paths.
+    if path.contains(':') {
+        return None;
+    }
+    Some(format!("/{path}"))
+}
+
+fn summary_workspaces(root: &Path) -> HashMap<String, String> {
+    let load = || -> Option<HashMap<String, String>> {
+        let db = Connection::open_with_flags(
+            root.parent()?.join("conversation_summaries.db"),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .ok()?;
+        let mut stmt = db
+            .prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries")
+            .ok()?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()?;
+        let mut paths = HashMap::new();
+        for (id, uris) in rows.flatten() {
+            let Ok(uris) = serde_json::from_str::<Vec<String>>(&uris) else {
+                continue;
+            };
+            if let Some(path) = uris.iter().find_map(|uri| workspace_path(uri)) {
+                paths.insert(id, path);
+            }
+        }
+        Some(paths)
+    };
+    load().unwrap_or_default()
+}
+
 /// 递归收集某个 brain 目录下所有 transcript 分片，按文件名排序（00000000、00000001…）
 fn chunks_of(brain_dir: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
@@ -109,6 +189,7 @@ fn parse_brain(brain_dir: &Path) -> (Vec<Message>, String, Option<i64>) {
 
 pub fn list() -> Result<Vec<Session>, String> {
     let root = brain_root();
+    let workspaces = summary_workspaces(&root);
     let entries = match fs::read_dir(&root) {
         Ok(e) => e,
         Err(_) => return Ok(Vec::new()),
@@ -124,12 +205,15 @@ pub fn list() -> Result<Vec<Session>, String> {
         if messages.is_empty() {
             continue;
         }
+        let id = file_name_of(&dir);
+        let cwd = workspaces.get(&id).cloned();
+        let project = cwd.as_deref().and_then(basename);
         out.push(Session {
-            id: file_name_of(&dir),
+            id,
             platform: "antigravity".to_string(),
             title,
-            project: None,
-            cwd: None,
+            project,
+            cwd,
             created_at: updated_at,
             updated_at,
             message_count: messages.len() as i64,

@@ -1,6 +1,6 @@
 [package]
 name = "session-dock-core"
-version = "0.2.13"
+version = "0.2.14"
 description = "SessionDock 核心：10 平台会话扫描、元数据与安全删除（无 GUI 依赖）"
 authors = ["Yan"]
 edition = "2021"

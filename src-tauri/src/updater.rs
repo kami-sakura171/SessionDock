@@ -312,16 +312,35 @@ pub fn update_download_and_apply(
     // 安装版：落地到临时目录；已安装过则静默覆盖升级并自动重启，便携版回退到安装包时弹出向导让用户选目录
     fs::write(&tmp_file, &out).map_err(|e| format!("写入安装包失败：{e}"))?;
     let install_mode = detect_install_mode();
-    let cmd_line = if install_mode == "nsis" {
-        format!(
-            "start /wait \"\" \"{}\" /S & start \"\" \"{}\"",
-            tmp_file.to_string_lossy(),
-            current_exe.to_string_lossy()
-        )
-    } else {
-        format!("start \"\" \"{}\"", tmp_file.to_string_lossy())
-    };
-    spawn_detached(Path::new("cmd.exe"), &["/C", &cmd_line])?;
+    let log = crate::store::root().join("app.log");
+    if let Some(parent) = log.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let script = crate::update_installer::installer_script(
+        std::process::id(),
+        &tmp_file,
+        &current_exe,
+        install_mode == "nsis",
+        &log,
+    );
+    let script_path = tmp_dir.join("install.ps1");
+    // Windows PowerShell 5.1 needs a BOM to read Unicode paths as UTF-8.
+    fs::write(&script_path, format!("\u{feff}{script}")).map_err(|e| e.to_string())?;
+    spawn_detached(
+        Path::new("powershell.exe"),
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            script_path.to_str().ok_or("更新脚本路径不是有效 UTF-8")?,
+        ],
+    )
+    .map_err(|error| {
+        crate::store::app_log(&error);
+        error
+    })?;
     app.exit(0);
     Ok(())
 }
