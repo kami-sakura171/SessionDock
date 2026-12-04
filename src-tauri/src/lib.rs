@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod updater;
+mod update_network;
 
 // 核心逻辑在独立的 session-dock-core crate（无 GUI 依赖），这里再导出保持原有路径
 pub use session_dock_core::{delete, sessions, store};

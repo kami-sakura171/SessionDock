@@ -58,6 +58,7 @@ export default function UpdateModal({ initialInfo, onChecked, onClose }: Props) 
     if (!info?.downloadUrl || !info.assetName || updating) return;
     setUpdating(true);
     setErr("");
+    localStorage.setItem("updateMirror", mirror.trim());
     setProgress({ stage: "downloading", downloaded: 0, total: info.assetSize });
     try {
       await downloadAndApplyUpdate({
@@ -118,6 +119,7 @@ export default function UpdateModal({ initialInfo, onChecked, onClose }: Props) 
           </div>
 
           {err && <div className="picker-err" style={{ borderRadius: 8 }}>{err}</div>}
+          {err && info?.downloadUrl && <div className="hint">可检查系统代理，或填写镜像前缀后重试；也可通过浏览器下载后手动安装。</div>}
 
           {checking && !info && <div className="empty">正在从 GitHub Releases 获取最新版本信息…</div>}
 
@@ -183,6 +185,13 @@ export default function UpdateModal({ initialInfo, onChecked, onClose }: Props) 
               }}
             >
               在浏览器中查看
+            </button>
+          )}
+          {info?.downloadUrl && (
+            <button type="button" disabled={updating} onClick={() => {
+              void openExternalUrl(info.downloadUrl!).catch((e) => setErr(`无法打开浏览器：${String((e as Error)?.message ?? e)}`));
+            }}>
+              在浏览器中下载
             </button>
           )}
           <div style={{ flex: 1 }} />

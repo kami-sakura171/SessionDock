@@ -50,6 +50,8 @@ Codex paginated histories follow the active rollout's `history_base` references 
 
 Pre-built Windows installers are available on the [Releases](https://github.com/kami-sakura171/SessionDock/releases) page.
 
+In-app downloads use the Windows system proxy and the mirror prefix currently entered in the update dialog. Temporary network failures are retried. If a download still fails, use “在浏览器中下载” or download the installer from Releases and install it over the existing version. On older versions, recheck for updates after changing the mirror prefix.
+
 ### Development & Build
 
 ```bash
@@ -104,6 +106,8 @@ Codex 分页历史会从当前分段沿 `history_base` 读取，并遵守字节�
 ### 下载安装
 
 可在 [Releases](https://github.com/kami-sakura171/SessionDock/releases) 页面下载最新 Windows 安装包。
+
+应用内下载会读取 Windows 系统代理，并使用更新窗口当前填写的镜像前缀；临时网络错误会自动重试。仍然失败时，可点「在浏览器中下载」，或从 Releases 手动下载安装包覆盖安装。旧版本修改镜像前缀后，需要先点「重新检查」再下载。
 
 ### 本地开发与打包
 

@@ -3,23 +3,21 @@
 //!   - 支持可选镜像/代理前缀（方便国内网络环境）
 //!   - 支持便携版原地自替换重启（SessionDock.exe -> .old -> 新版重启）与安装版静默更新
 
+pub use crate::update_network::apply_mirror;
+use crate::update_network::{
+    build_client, describe_network_error, download_bytes, resolve_download_url, validate_mirror,
+    verify_download,
+};
 use serde::Serialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-const REPO_API_LATEST: &str = "https://api.github.com/repos/kami-sakura171/SessionDock/releases/latest";
-const ALLOWED_GITHUB_PREFIXES: &[&str] = &[
-    "https://github.com/kami-sakura171/SessionDock/",
-    "https://objects.githubusercontent.com/",
-    "https://release-assets.githubusercontent.com/",
-];
-
+const REPO_API_LATEST: &str =
+    "https://api.github.com/repos/kami-sakura171/SessionDock/releases/latest";
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheckResult {
@@ -62,37 +60,6 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     }
 }
 
-pub fn apply_mirror(raw_url: &str, mirror: Option<&str>) -> String {
-    let Some(m) = mirror.map(str::trim).filter(|s| !s.is_empty()) else {
-        return raw_url.to_string();
-    };
-    if m.ends_with('/') || m.ends_with('=') {
-        format!("{m}{raw_url}")
-    } else {
-        format!("{m}/{raw_url}")
-    }
-}
-
-fn validate_download_url(url: &str, mirror: Option<&str>) -> Result<(), String> {
-    let raw = if let Some(m) = mirror.map(str::trim).filter(|s| !s.is_empty()) {
-        let with_slash = if m.ends_with('/') || m.ends_with('=') {
-            m.to_string()
-        } else {
-            format!("{m}/")
-        };
-        url.strip_prefix(m)
-            .or_else(|| url.strip_prefix(&with_slash))
-            .unwrap_or(url)
-    } else {
-        url
-    };
-    if ALLOWED_GITHUB_PREFIXES.iter().any(|p| raw.starts_with(p)) {
-        Ok(())
-    } else {
-        Err("仅允许从 SessionDock 官方 GitHub Releases 下载更新".to_string())
-    }
-}
-
 fn detect_install_mode() -> String {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -117,11 +84,9 @@ fn pick_asset<'a>(assets: &'a [Value], mode: &str) -> Option<&'a Value> {
     };
 
     let find_by = |pred: &dyn Fn(&str) -> bool| -> Option<&'a Value> {
-        assets.iter().find(|a| {
-            a.get("name")
-                .and_then(Value::as_str)
-                .is_some_and(pred)
-        })
+        assets
+            .iter()
+            .find(|a| a.get("name").and_then(Value::as_str).is_some_and(pred))
     };
 
     if mode == "portable" {
@@ -129,14 +94,6 @@ fn pick_asset<'a>(assets: &'a [Value], mode: &str) -> Option<&'a Value> {
     } else {
         find_by(&is_setup).or_else(|| find_by(&is_portable))
     }
-}
-
-fn build_client(timeout_secs: u64) -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .user_agent(format!("SessionDock/{}", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| format!("初始化网络客户端失败：{e}"))
 }
 
 /// 启动时清理上次便携版原地更新留下的 .old 与临时安装包
@@ -155,6 +112,7 @@ pub fn cleanup_old_files() {
 
 #[tauri::command(async)]
 pub fn update_check(mirror: Option<String>) -> Result<UpdateCheckResult, String> {
+    validate_mirror(mirror.as_deref())?;
     let client = build_client(15)?;
     let mirror_ref = mirror.as_deref();
 
@@ -173,11 +131,11 @@ pub fn update_check(mirror: Option<String>) -> Result<UpdateCheckResult, String>
                     .get(&proxied)
                     .header("Accept", "application/vnd.github+json")
                     .send()
-                    .map_err(|e| format!("检查更新失败：{e}"))?
+                    .map_err(|e| format!("检查更新失败：{}", describe_network_error(e)))?
             } else {
                 match other {
                     Ok(r) => return Err(format!("GitHub API 返回状态 {}", r.status())),
-                    Err(e) => return Err(format!("检查更新失败：{e}")),
+                    Err(e) => return Err(format!("检查更新失败：{}", describe_network_error(e))),
                 }
             }
         }
@@ -187,9 +145,7 @@ pub fn update_check(mirror: Option<String>) -> Result<UpdateCheckResult, String>
         return Err(format!("检查更新失败：HTTP {}", resp.status()));
     }
 
-    let json: Value = resp
-        .json()
-        .map_err(|e| format!("解析版本信息失败：{e}"))?;
+    let json: Value = resp.json().map_err(|e| format!("解析版本信息失败：{e}"))?;
 
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let tag_name = json
@@ -236,7 +192,8 @@ pub fn update_check(mirror: Option<String>) -> Result<UpdateCheckResult, String>
         .and_then(|a| a.get("browser_download_url"))
         .and_then(Value::as_str)
         .map(|s| s.to_string());
-    let download_url = raw_dl.map(|u| apply_mirror(&u, mirror_ref));
+    // 在真正下载时应用最新镜像设置，避免用户改了输入框仍请求旧地址。
+    let download_url = raw_dl;
     let sha256 = chosen
         .and_then(|a| a.get("digest"))
         .and_then(Value::as_str)
@@ -302,19 +259,21 @@ pub fn update_download_and_apply(
     expected_sha256: Option<String>,
     mirror: Option<String>,
 ) -> Result<(), String> {
-    validate_download_url(&download_url, mirror.as_deref())?;
-
+    let download_url = resolve_download_url(&download_url, mirror.as_deref())?;
     let client = build_client(300)?;
-    let mut resp = client
-        .get(&download_url)
-        .send()
-        .map_err(|e| format!("下载更新失败：{e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("下载更新失败：HTTP {}", resp.status()));
-    }
-
-    let total = resp.content_length();
-    emit_progress(&app, "downloading", 0, total);
+    let out = download_bytes(
+        &client,
+        &download_url,
+        &[Duration::from_millis(250), Duration::from_millis(750)],
+        |downloaded, total| emit_progress(&app, "downloading", downloaded, total),
+    )
+    .map_err(|error| {
+        crate::store::app_log(&error);
+        error
+    })?;
+    let downloaded = out.len() as u64;
+    emit_progress(&app, "verifying", downloaded, Some(downloaded));
+    verify_download(&out, expected_sha256.as_deref())?;
 
     let tmp_dir = std::env::temp_dir().join("SessionDock-update");
     fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
@@ -323,45 +282,6 @@ pub fn update_download_and_apply(
         .and_then(|n| n.to_str())
         .unwrap_or("SessionDock-update.exe");
     let tmp_file = tmp_dir.join(safe_asset);
-
-    let mut out = Vec::with_capacity(total.unwrap_or(6 * 1024 * 1024) as usize);
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    let mut downloaded: u64 = 0;
-    let mut last_emit = Instant::now();
-
-    loop {
-        let n = resp
-            .read(&mut buf)
-            .map_err(|e| format!("读取下载流失败：{e}"))?;
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n]);
-        hasher.update(&buf[..n]);
-        downloaded += n as u64;
-        if last_emit.elapsed() >= Duration::from_millis(80) {
-            emit_progress(&app, "downloading", downloaded, total);
-            last_emit = Instant::now();
-        }
-    }
-    emit_progress(&app, "verifying", downloaded, Some(downloaded));
-
-    if let Some(expected) = expected_sha256
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-    {
-        let actual: String = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        if actual != expected {
-            return Err(format!(
-                "文件 SHA-256 校验失败，已中止更新（预期 {expected}，实际 {actual}）"
-            ));
-        }
-    }
 
     emit_progress(&app, "applying", downloaded, Some(downloaded));
 
