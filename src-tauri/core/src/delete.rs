@@ -326,6 +326,9 @@ fn codex_remove_from(id: &str, dir: &Path, home: &Path) -> Result<Value, String>
 
     let mut dump_value = Value::Object(dump);
     let rollout = rollout_path(&dump_value).filter(|p| p.exists());
+    if let Some(path) = &rollout {
+        codex::ensure_rollout_can_be_removed(home, path)?;
+    }
     dump_value["rolloutBackedUp"] = Value::Bool(rollout.is_some());
     store::atomic_write(
         &dir.join("rows.json"),

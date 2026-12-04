@@ -4,6 +4,7 @@
 pub mod antigravity;
 pub mod claude;
 pub mod codex;
+mod codex_history;
 pub mod cursor;
 pub mod deepseek;
 pub mod gemini;

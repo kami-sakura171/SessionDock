@@ -100,26 +100,26 @@ impl ScanManager {
     }
 }
 
-pub fn run_scan(app: &AppHandle) -> SessionsPayload {
+pub fn run_scan(app: &AppHandle, force: bool) -> Result<SessionsPayload, String> {
     let mgr = app.state::<ScanManager>();
     loop {
         let gen = {
             let mut g = match mgr.mu.lock() {
                 Ok(g) => g,
-                Err(_) => return SessionsPayload::default(),
+                Err(_) => return Err("扫描状态锁已损坏，请重启应用".to_string()),
             };
             while g.scanning {
                 // 已有扫描在跑，等它的结果，避免重复扫两遍
                 g = match mgr.cv.wait(g) {
                     Ok(guard) => guard,
-                    Err(_) => return SessionsPayload::default(),
+                    Err(_) => return Err("扫描状态锁已损坏，请重启应用".to_string()),
                 };
             }
             let now = store::now_ms();
             // 2 秒内同代数的重复请求直接复用结果，避免启动时被调用两次而扫两遍
             if let Some(d) = &g.latest {
-                if g.last_scan_gen == g.data_gen as i64 && now - g.last_scan_at < 2000 {
-                    return d.clone();
+                if !force && g.last_scan_gen == g.data_gen as i64 && now - g.last_scan_at < 2000 {
+                    return Ok(d.clone());
                 }
             }
             g.scanning = true;
@@ -130,7 +130,7 @@ pub fn run_scan(app: &AppHandle) -> SessionsPayload {
 
         let mut g = match mgr.mu.lock() {
             Ok(g) => g,
-            Err(_) => return SessionsPayload::default(),
+            Err(_) => return Err("扫描状态锁已损坏，请重启应用".to_string()),
         };
         g.scanning = false;
         mgr.cv.notify_all();
@@ -138,7 +138,8 @@ pub fn run_scan(app: &AppHandle) -> SessionsPayload {
             Ok(data) => data,
             Err(_) => {
                 store::app_log("scan panicked; keeping previous snapshot");
-                return g.latest.clone().unwrap_or_default();
+                g.last_scan_gen = -1;
+                return Err("扫描异常，已保留上次列表，请重试".to_string());
             }
         };
         let stale = g.data_gen != gen;
@@ -160,7 +161,7 @@ pub fn run_scan(app: &AppHandle) -> SessionsPayload {
             continue;
         }
         store::app_log(&format!("scan ok gen={gen} n={}", data.sessions.len()));
-        return data;
+        return Ok(data);
     }
 }
 
@@ -174,12 +175,14 @@ pub fn sessions_list(app: AppHandle, force: Option<bool>) -> Result<SessionsPayl
             let app2 = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(350));
-                run_scan(&app2);
+                if let Err(error) = run_scan(&app2, false) {
+                    store::app_log(&error);
+                }
             });
             return Ok(snap);
         }
     }
-    Ok(run_scan(&app))
+    run_scan(&app, force)
 }
 
 #[tauri::command(async)]

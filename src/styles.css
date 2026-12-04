@@ -790,3 +790,10 @@ select.arch-filter {
 .md-fold-meta {
   font-variant-numeric: tabular-nums;
 }
+
+.refresh-feedback {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -6,8 +6,6 @@ import {
   checkUpdate,
   exportMarkdown,
   exportMany,
-  listSessions,
-  onSessionsUpdated,
   exportFile,
   remove,
   removeMany,
@@ -19,7 +17,8 @@ import {
   trashPurgeAll,
   trashRestore,
 } from "./api";
-import type { PlatformInfo, Session, TrashItem, UpdateCheckResult } from "./api";
+import type { Session, TrashItem, UpdateCheckResult } from "./api";
+import { useSessions } from "./useSessions";
 import { useSessionPreview } from "./useSessionPreview";
 import { canDeleteSession } from "./sessionCapabilities";
 import MessageContent from "./MessageContent";
@@ -84,14 +83,11 @@ function MsgCopyBtn({ text }: { text: string }) {
 }
 
 export default function App() {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { sessions, setSessions, platforms, loading, refreshing, refreshFeedback, load, refresh } = useSessions(flash);
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState<string>("all");
   const preview = useSessionPreview((e) => flash(`读取会话失败：${friendly(e)}`));
   const { selected, setSelected, messages, loadingMsg } = preview;
-  const listRequest = useRef(0);
   const archiving = useRef(new Set<string>());
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [toast, setToast] = useState("");
@@ -143,21 +139,6 @@ export default function App() {
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [showUpdate, setShowUpdate] = useState(false);
 
-  async function load(force = false) {
-    const version = ++listRequest.current;
-    setLoading(true);
-    try {
-      const data = await listSessions(force);
-      if (version !== listRequest.current) return;
-      setSessions(data.sessions);
-      setPlatforms(data.platforms);
-    } catch (e) {
-      if (version === listRequest.current) flash(`读取失败：${friendly(e)}`);
-    } finally {
-      if (version === listRequest.current) setLoading(false);
-    }
-  }
-
   async function refreshTrash() {
     try {
       setTrash(await trashList());
@@ -167,7 +148,6 @@ export default function App() {
   }
 
   useEffect(() => {
-    load(false);
     refreshTrash();
     // 首屏渲染完成后再空闲预加载 Markdown/KaTeX/highlight.js，避免阻塞窗口弹出
     const t = window.setTimeout(() => {
@@ -181,21 +161,9 @@ export default function App() {
         .catch(() => {});
     }, 1500);
     return () => {
-      listRequest.current++;
       window.clearTimeout(t);
       window.clearTimeout(u);
     };
-  }, []);
-
-  // 后台扫描完成后主进程会推送最新结果，替换掉启动时用的快照
-  useEffect(() => {
-    const off = onSessionsUpdated((data) => {
-      listRequest.current++;
-      setSessions(data.sessions);
-      setPlatforms(data.platforms);
-      setLoading(false);
-    });
-    return off;
   }, []);
 
   /** Electron IPC 抛出的错误带一长串前缀，去掉后只留人话 */
@@ -671,9 +639,10 @@ export default function App() {
               <option value="archived">已归档</option>
             </select>
             <button onClick={() => reveal("")} title="打开 Markdown 导出目录">导出目录</button>
-            <button onClick={() => load(true)} disabled={loading}>
-              {loading ? "读取中…" : "刷新"}
+            <button onClick={refresh} disabled={loading}>
+              {refreshing ? "刷新中…" : loading ? "读取中…" : "刷新"}
             </button>
+            {refreshFeedback && <span className="refresh-feedback hint" role="status" aria-live="polite" title={refreshFeedback}>{refreshFeedback}</span>}
 
             {!batch ? (
               <button onClick={() => setBatch(true)}>批量操作</button>

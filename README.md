@@ -30,6 +30,8 @@
 
 Gemini CLI supports browsing, searching, Markdown export, and local archiving. Quarantine deletion is not enabled yet; batch deletion skips Gemini sessions. JSON and JSONL histories are supported, including message patches and rewinds. The scanner honors `GEMINI_CLI_HOME` (sessions are then under `<GEMINI_CLI_HOME>/.gemini/tmp/`). Tool calls and thoughts are omitted from the preview, and attachments appear as placeholders. Subagent sessions are hidden.
 
+Codex paginated histories follow the active rollout's `history_base` references and their byte/ordinal boundaries. The session count, preview, and Markdown export use the reconstructed history. Missing segments produce an explicit read error. Quarantine deletion refuses histories that inherit or are referenced by other segments. Manual refresh reports completion, session counts, and platform read failures.
+
 ### Key Features
 
 - **Unified Session Browser**: Concurrently scan all supported AI coding agents via Rust (`rayon`), automatically hide platforms with 0 sessions, filter by platform or archive status, search by title/project/working directory, and freely resize table columns.
@@ -82,6 +84,8 @@ npm run dist     # Build Windows NSIS installer (GNU toolchain)
 | **Kiro** | `%APPDATA%/Kiro/User/globalStorage/kiro.kiroagent` |
 
 Gemini CLI 支持浏览、搜索、Markdown 导出和本地归档，暂未启用隔离区删除，批量删除会跳过 Gemini 会话。同时兼容 JSON 和 JSONL 历史，包括消息补丁与回退；支持 `GEMINI_CLI_HOME`（会话位于 `<GEMINI_CLI_HOME>/.gemini/tmp/`）。预览省略工具调用和思考内容，附件显示为占位说明，默认隐藏子代理会话。
+
+Codex 分页历史会从当前分段沿 `history_base` 读取，并遵守字节与记录序号边界，列表计数、预览和 Markdown 导出共用还原结果。缺少分段时会明确报错；包含继承关系或仍被其他分段引用的会话暂不允许移入隔离区。手动刷新完成后会显示会话数量及平台读取失败情况。
 
 ### 核心功能
 
