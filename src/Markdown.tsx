@@ -4,7 +4,9 @@ import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { openExternalUrl } from "./api";
+import { openExternalUrl, openMessagePath } from "./api";
+import { classifyLink, findAnchor, prepareAnchor, type MessageProps } from "./messageLinks";
+import { scrollWithin } from "./conversationScroll";
 
 /** 折叠高度阈值（约 10 行文本），超出后默认仅展示前 10 行，点击展开为滚动窗口查看全文 */
 const FOLD_HEIGHT_PX = 230;
@@ -98,10 +100,32 @@ function extractMath(input: string): { text: string; store: string[] } {
   return { text, store };
 }
 
-const restoreMath = (html: string, store: string[]) =>
-  html.replace(/CSMMATHTOKEN(\d+)END/g, (_, i) => store[Number(i)] ?? "");
+let purifier: typeof DOMPurify | undefined;
+function sanitizeMessage(parsed: string, store: string[]) {
+  if (!purifier) {
+    purifier = DOMPurify(window);
+    purifier.addHook("beforeSanitizeAttributes", prepareAnchor);
+  }
+  const body = purifier.sanitize(parsed, {
+    RETURN_DOM: true,
+    FORBID_TAGS: ["style", "iframe", "form", "script", "area", "base"],
+  });
+  // 仅在文本节点回填公式，避免把 KaTeX HTML 插入链接属性。
+  if (store.length) {
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) {
+      if (!node.data.includes("CSMMATHTOKEN")) continue;
+      const template = document.createElement("template");
+      template.innerHTML = escapeHtml(node.data).replace(/CSMMATHTOKEN(\d+)END/g, (_, i) => store[Number(i)] ?? "");
+      node.replaceWith(template.content);
+    }
+  }
+  return body.innerHTML;
+}
 
-const Markdown = memo(function Markdown({ text }: { text: string }) {
+const Markdown = memo(function Markdown({ text, cwd, flash }: MessageProps) {
   const ref = useRef<HTMLDivElement>(null);
   const foldRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -135,8 +159,7 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
       const parsed = wrapTables(marked.parse(protectedText, { async: false }) as string);
       // 先净化 Markdown（占位符是纯字母数字，不会被破坏），再回填 KaTeX 生成的 HTML，
       // 避免 DOMPurify 把 MathML 节点洗掉
-      const clean = DOMPurify.sanitize(parsed, { FORBID_TAGS: ["style", "iframe", "form", "script"] });
-      raw = restoreMath(clean, store);
+      raw = sanitizeMessage(parsed, store);
     } catch {
       raw = escapeHtml(text);
     }
@@ -156,32 +179,50 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
     return () => ro.disconnect();
   }, [html]);
 
-  // 代码块复制按钮 & 外部链接：事件委托，避免给每个块单独挂 handler
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const onClick = (e: MouseEvent) => {
-      const target = e.target as HTMLElement;
-      const link = target.closest("a[href]") as HTMLAnchorElement | null;
-      if (link) {
-        const href = link.getAttribute("href") || "";
-        if (/^(https?:|mailto:)/i.test(href)) {
-          e.preventDefault();
-          void openExternalUrl(href).catch(() => {});
+  async function follow(href: string) {
+    const dest = classifyLink(href);
+    try {
+      switch (dest.kind) {
+        case "blocked":
+          return flash?.(dest.reason);
+        case "external":
+          return await openExternalUrl(dest.url);
+        case "local":
+          if (await openMessagePath(dest.path, cwd) === "revealed") flash?.("为安全起见，已在文件管理器中定位该文件");
           return;
+        case "anchor": {
+          const target = ref.current && findAnchor(ref.current, dest.name);
+          if (!target) return flash?.("本条消息中未找到该锚点");
+          if (needsFold) setExpanded(true);
+          requestAnimationFrame(() => {
+            if (!ref.current?.contains(target)) return;
+            if (scrollRef.current) scrollWithin(scrollRef.current, target, "start");
+            const drawer = ref.current.closest<HTMLElement>(".drawer-body");
+            if (drawer) scrollWithin(drawer, target, "nearest");
+          });
         }
       }
-      if (!target?.classList?.contains("copy")) return;
-      const code = target.closest(".codeblock")?.querySelector("code")?.textContent ?? "";
-      navigator.clipboard.writeText(code);
-      target.textContent = "已复制";
-      setTimeout(() => {
-        target.textContent = "复制";
-      }, 1200);
-    };
-    el.addEventListener("click", onClick);
-    return () => el.removeEventListener("click", onClick);
-  }, [html]);
+    } catch (error) {
+      flash?.("打开链接失败：" + (error instanceof Error ? error.message : String(error)));
+    }
+  }
+
+  // 代码块复制按钮 & 链接：事件委托，避免给每个块单独挂 handler
+  function activate(e: React.MouseEvent | React.KeyboardEvent) {
+    const target = e.target as Element;
+    const link = target.closest("a[data-link]");
+    if (link) {
+      e.preventDefault();
+      if ("button" in e && e.button !== (e.type === "auxclick" ? 1 : 0)) return;
+      void follow(link.getAttribute("data-link") ?? "");
+      return;
+    }
+    if (e.type !== "click" || !target.classList.contains("copy")) return;
+    const code = target.closest(".codeblock")?.querySelector("code")?.textContent ?? "";
+    navigator.clipboard.writeText(code);
+    target.textContent = "已复制";
+    setTimeout(() => { target.textContent = "复制"; }, 1200);
+  }
 
   return (
     <div
@@ -189,7 +230,10 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
       className={needsFold ? `md-fold ${expanded ? "expanded" : ""}` : undefined}
     >
       <div className={needsFold ? "md-fold-scroll" : undefined} ref={scrollRef}>
-        <div className="md" ref={ref} dangerouslySetInnerHTML={{ __html: html }} />
+        <div className="md" ref={ref}
+          onClick={activate} onAuxClick={activate}
+          onKeyDown={e => { if (e.key === "Enter" && !e.repeat) activate(e); }}
+          dangerouslySetInnerHTML={{ __html: html }} />
       </div>
       {needsFold && (
         <div className="md-fold-bar">

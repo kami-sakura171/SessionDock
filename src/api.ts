@@ -1,3 +1,5 @@
+import { normalizeProjectPath } from "./sessionProjects";
+import { classifyLink } from "./messageLinks";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -190,22 +192,19 @@ export function startWindowDrag(e: { button: number; detail: number; target: Eve
   else void getCurrentWindow().startDragging();
 }
 
-/**
- * 预览里的 http(s) 链接一律交给系统浏览器，避免 WebView2 把主窗口导航走。
- * 捕获阶段拦截，Markdown 是 dangerouslySetInnerHTML 渲染的，没法逐个加 handler。
- */
+export const openMessagePath = (path: string, cwd?: string | null) =>
+  invoke<"opened" | "revealed">("open_message_path", { path, cwd: normalizeProjectPath(cwd ?? null)?.path ?? null });
+
+/** 兜底拦截原生链接；消息内的链接没有 href，由 Markdown 处理。 */
 export function installExternalLinkHandler() {
-  const onClick = (e: MouseEvent) => {
-    const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-    if (!a) return;
-    const href = a.getAttribute("href") || "";
-    if (!/^https?:\/\//i.test(href)) return;
+  const guard = (e: MouseEvent) => {
+    const link = (e.target as Element | null)?.closest?.("a, area");
+    if (!link) return;
     e.preventDefault();
-    e.stopPropagation();
-    void openUrl(href).catch(() => {
-      /* 打开失败不影响界面 */
-    });
+    if (link.closest(".md") || e.button > 1) return;
+    const dest = classifyLink(link.getAttribute("href") ?? "");
+    if (dest.kind === "external") void openExternalUrl(dest.url).catch(console.warn);
   };
-  document.addEventListener("click", onClick, true);
-  document.addEventListener("auxclick", onClick, true);
+  document.addEventListener("click", guard, true);
+  document.addEventListener("auxclick", guard, true);
 }

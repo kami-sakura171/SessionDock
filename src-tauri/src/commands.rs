@@ -503,6 +503,19 @@ pub fn trash_purge_all() -> Result<ClearTrashResult, String> {
 /* ---------- 文件与目录 ---------- */
 
 #[tauri::command(async)]
+pub fn open_message_path(path: String, cwd: Option<String>) -> Result<&'static str, String> {
+    let (target, reveal) =
+        crate::message_path::resolve(Path::new(&path), cwd.as_deref().map(Path::new))?;
+    if reveal {
+        tauri_plugin_opener::reveal_item_in_dir(target).map_err(|e| e.to_string())?;
+        Ok("revealed")
+    } else {
+        tauri_plugin_opener::open_path(target, None::<&str>).map_err(|e| e.to_string())?;
+        Ok("opened")
+    }
+}
+
+#[tauri::command(async)]
 pub fn file_reveal(file_path: Option<String>) -> Result<bool, String> {
     let existing = file_path
         .filter(|p| !p.trim().is_empty())

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import {
   archive,
@@ -85,6 +85,7 @@ function MsgCopyBtn({ text }: { text: string }) {
 }
 
 export default function App() {
+  const notify = useCallback(flash, []);
   const { sessions, setSessions, platforms, loading, refreshing, refreshFeedback, load, refresh } = useSessions(flash);
   const [query, setQuery] = useState("");
   const [platform, setPlatform] = useState<string>("all");
@@ -817,7 +818,7 @@ export default function App() {
                     </div>
                     <div className="msg-body">
                       <MsgCopyBtn text={m.text} />
-                      <MessageContent text={m.text} />
+                      <MessageContent text={m.text} cwd={selected.cwd} flash={notify} />
                     </div>
                   </div>
                 ))}

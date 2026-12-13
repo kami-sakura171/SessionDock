@@ -1,4 +1,5 @@
 pub mod commands;
+mod message_path;
 pub mod updater;
 mod update_network;
 mod update_installer;
@@ -11,7 +12,11 @@ pub fn run() {
     updater::cleanup_old_files();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .manage(commands::ScanManager::new())
         .invoke_handler(tauri::generate_handler![
             commands::sessions_list,
@@ -28,6 +33,7 @@ pub fn run() {
             commands::trash_purge_all,
             commands::file_export,
             commands::file_reveal,
+            commands::open_message_path,
             commands::fs_list_dir,
             commands::fs_mkdir,
             updater::update_check,
